@@ -1,0 +1,45 @@
+{
+  "name": "soundbase-plugin-lectrosonics",
+  "version": "0.1.0",
+  "description": "SoundBase plugin: Lectrosonics wireless (DSQD, with M2T, IFBT2, OctoPack2, Venue 2 and DR to follow).",
+  "author": {
+    "name": "Matt Bell",
+    "email": "matt@mbsound.org"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mbsound/soundbase-plugin-lectrosonics.git"
+  },
+  "homepage": "https://github.com/mbsound/soundbase-plugin-lectrosonics#readme",
+  "bugs": {
+    "url": "https://github.com/mbsound/soundbase-plugin-lectrosonics/issues"
+  },
+  "license": "MIT",
+  "type": "module",
+  "main": "main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node main.js",
+    "test": "node --test __tests__/*.test.js",
+    "doctor": "node scripts/doctor.mjs",
+    "manifest": "node scripts/validate-manifest.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "rename": "node scripts/rename.mjs",
+    "bump": "node scripts/bump-version.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
+    "lectro": "node scripts/lectro.mjs"
+  },
+  "dependencies": {
+    "@soundbase/plugin-contract": "^0.14.0",
+    "@soundbase/plugin-shell": "^0.14.0"
+  },
+  "soundbase": {
+    "template": {
+      "name": "soundbase-plugin-template",
+      "version": "1.0.22"
+    },
+    "generatedFrom": "5491de8d0a287400efec189699d769222975cec4"
+  }
+}

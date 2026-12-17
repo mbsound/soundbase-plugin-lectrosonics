@@ -1,0 +1,196 @@
+// The DSQD dialect: page layouts pinned byte by byte, and the device driver
+// against the simulated unit.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as dsqd from '../driver/models/dsqd.js';
+import { DsqdDevice } from '../driver/models/dsqd-device.js';
+import { FakeDsqd, defaultState, buildPage } from '../driver/fake/fake-dsqd.js';
+
+const hexOf = (bytes) => Buffer.from(bytes).toString('hex').toUpperCase();
+
+/** One channel's fast block, written out by hand at the documented offsets. */
+function fastChannel({ s1 = 0, s2 = 0, rssi = 0, peak = 0, avg = 0, pct = 0, tenths = 0, timer = 0, mv = 0, evm = 0 } = {}) {
+  const b = Buffer.alloc(dsqd.FAST_BYTES);
+  b[0] = s1;
+  b[1] = s2;
+  b.writeUInt16LE(rssi, 3);
+  b.writeInt8(peak, 5);
+  b.writeInt8(avg, 6);
+  b[7] = pct;
+  b[8] = tenths;
+  b.writeUInt16LE(timer, 9);
+  b[11] = mv;
+  b[12] = evm;
+  return b;
+}
+
+test('the fast block: 31 bytes per channel at fixed offsets', () => {
+  const ch1 = fastChannel({ s1: 0b1011_1011, s2: 0b101, rssi: 200, peak: -20, avg: -41, pct: 63, tenths: 14, timer: 125, mv: 37, evm: 1 });
+  const rest = Buffer.concat([fastChannel(), fastChannel(), fastChannel()]);
+  const { fast, body } = dsqd.parsePage('pollrx', hexOf(Buffer.concat([ch1, rest])));
+  assert.equal(body, null, 'no body when the page carries the fast block only');
+  const f = fast[0];
+  assert.equal(f.pllLock, true);
+  assert.equal(f.link, true);
+  assert.equal(f.keysMatch, false);
+  assert.equal(f.unsquelched, true);
+  assert.equal(f.antennaA, true);
+  assert.equal(f.battLow, true, 'bit 5');
+  assert.equal(f.battCritical, false, 'bit 6');
+  assert.equal(f.battTimerExpired, true, 'bit 7');
+  assert.equal(f.talkbackActive, true);
+  assert.equal(f.txMute, false);
+  assert.equal(f.scanning, true);
+  assert.equal(f.rfDbm, 200 / 4 - 107);
+  assert.equal(f.audioPeakDb, -10);
+  assert.equal(f.audioDb, -20.5);
+  assert.equal(f.batteryPercent, 63);
+  assert.equal(f.batteryVolts, 1.437, '14 tenths of a volt plus 37 mV');
+  assert.equal(f.batteryTimerMin, 125);
+  assert.equal(f.evm, true);
+  assert.equal(fast[1].link, false);
+});
+
+test('pollrx: 38 bytes per channel after the fast block', () => {
+  const rx = Buffer.alloc(dsqd.RX_BYTES * 4, 0);
+  const o = dsqd.RX_BYTES * 2; // channel 3
+  rx[o] = 0b0010_0111; // powered, phase inverted, mute, talkback output 3
+  rx[o + 1] = 2;
+  Buffer.from('LEAD VOX\0', 'latin1').copy(rx, o + 2);
+  rx[o + 17] = 3;
+  rx.writeInt32LE(614125, o + 18);
+  rx.writeInt32LE(614100, o + 22);
+  rx.writeInt8(-12, o + 26);
+  rx[o + 27] = 2;
+  rx.writeUInt16LE(470, o + 28);
+  rx[o + 32] = 1;
+  const fast = Buffer.alloc(dsqd.FAST_BYTES * 4);
+  const { body } = dsqd.parsePage('pollrx', hexOf(Buffer.concat([fast, rx])));
+  assert.deepEqual(body[2], {
+    powered: true,
+    phaseInverted: true,
+    mute: true,
+    talkback: false,
+    talkbackOutput: 3,
+    groupTuning: 2,
+    name: 'LEAD VOX',
+    compat: 3,
+    frequencyKhz: 614125,
+    frequencyRtKhz: 614100,
+    audioLevel: -12,
+    smartNr: 2,
+    pilotBlock: 470,
+    pilotBlockRt: 0,
+    diversity: 1,
+  });
+});
+
+test('pollug: group entries are big-endian, in 25 kHz units, with FFFF empty', () => {
+  const ug = Buffer.alloc(dsqd.BODY_BYTES.pollug, 0xff);
+  ug.writeUInt16BE(470_100 / 25, 0);
+  ug.writeUInt16BE(614_375 / 25, 2);
+  Buffer.from('MAIN\0', 'latin1').copy(ug, 4 * 32 * 2);
+  const { body } = dsqd.parsePage('pollug', hexOf(Buffer.concat([Buffer.alloc(dsqd.FAST_BYTES * 4), ug])));
+  assert.deepEqual(body[0], { id: 'U', frequencies: [470_100, 614_375], name: 'MAIN' });
+  assert.deepEqual(body[1].frequencies, []);
+});
+
+test('every simulated page has the length the layout says', () => {
+  const s = defaultState();
+  for (const poll of ['pollrx', 'polltx', 'pollmf', 'pollug', 'polltt']) {
+    assert.equal(buildPage(poll, s).length / 2, dsqd.pageBytes(poll), poll);
+  }
+});
+
+test('compatibility modes round-trip between codes and labels', () => {
+  for (const m of dsqd.COMPAT_MODES) assert.equal(dsqd.compatCode(dsqd.compatLabel(m.code)), m.code);
+  assert.equal(dsqd.compatLabel(42), 'Mode 42');
+  assert.equal(dsqd.isHybrid(3), true);
+  assert.equal(dsqd.isHybrid(0), false);
+});
+
+// --- the driver against the simulated unit ----------------------------------
+
+async function withUnit(fn, state) {
+  const fake = new FakeDsqd(state);
+  const port = await fake.start();
+  const d = new DsqdDevice({ host: '127.0.0.1', port, pollGapMs: 5 });
+  try {
+    await fn(d, fake);
+  } finally {
+    d.close();
+    await fake.stop();
+  }
+}
+
+test('open() identifies the unit and reads everything once', () =>
+  withUnit(async (d) => {
+    const identity = await d.open();
+    assert.deepEqual(identity, { model: 'DSQD', serial: '0000001', firmware: '2.1.04', hardware: 'DSQD-1' });
+    assert.equal(d.state.rx.length, 4);
+    assert.equal(d.state.rx[0].name, 'LEAD VOX');
+    assert.equal(d.state.mf.description, 'STAGE LEFT RACK');
+    assert.equal(d.state.ug[0].frequencies[0], 470_100);
+    assert.equal(d.features.testTones, true);
+  }));
+
+test('a unit that is not a DSQD is refused by name', async () => {
+  const s = defaultState();
+  s.id = 'M2T';
+  await withUnit(async (d) => {
+    await assert.rejects(d.open(), /is a M2T, not a DSQD/);
+  }, s);
+});
+
+test('a per-channel write is read back from a fresh page', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const rx = await d.setChannel(2, 'frequencyKhz', 600_000);
+    assert.equal(rx[1].frequencyKhz, 600_000);
+    assert.equal(fake.state.channels[1].rx.frequencyKhz, 600_000);
+    assert.ok(fake.log.includes('rxfreq(2)=600000'));
+  }));
+
+test('an all-channel setting sends the other channels their current values', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[0].rx.audioLevel = 4;
+    await d.poll('pollrx');
+    const rx = await d.setArray(3, 'audioLevel', -10);
+    assert.ok(fake.log.includes('rxalevel(*)={4,0,-10,0}'));
+    assert.deepEqual(rx.map((r) => r.audioLevel), [4, 0, -10, 0]);
+  }));
+
+test('a refused write is an error, and the unit keeps its value', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    await assert.rejects(d.setChannel(1, 'frequencyKhz', 700_000), /refused/);
+    assert.equal(fake.state.channels[0].rx.frequencyKhz, 512_125);
+  }));
+
+test('a name with a quote never reaches the unit', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const before = fake.log.length;
+    await assert.rejects(d.setChannel(1, 'name', 'SAY "HI"'), /cannot contain/);
+    assert.equal(fake.log.length, before);
+  }));
+
+test('polling keeps the picture current and announces a lost connection', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[0].rx.name = 'CHANGED';
+    await new Promise((resolve) => d.on('rx', (rx) => rx[0].name === 'CHANGED' && resolve()));
+    const lost = new Promise((resolve) => d.once('lost', resolve));
+    fake.dropClients();
+    assert.match((await lost).message, /closed the connection/);
+  }));
+
+test('a change of user groups on the unit is fetched', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.groups[1].frequencies = [520_000];
+    fake.state.mf.groupCounter += 1;
+    await new Promise((resolve) => d.on('ug', (ug) => ug[1].frequencies[0] === 520_000 && resolve()));
+  }));

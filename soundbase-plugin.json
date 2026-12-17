@@ -1,0 +1,433 @@
+{
+  "manifestVersion": 1,
+  "id": "lectrosonics",
+  "name": "Lectrosonics Wireless",
+  "version": "0.1.0",
+  "license": "MIT",
+  "platforms": [
+    "darwin-arm64",
+    "darwin-x64",
+    "win32-x64"
+  ],
+  "repository": "https://github.com/mbsound/soundbase-plugin-lectrosonics",
+  "maintainers": [
+    {
+      "name": "Matt Bell",
+      "email": "matt@mbsound.org"
+    }
+  ],
+  "contract": {
+    "core": "1.5",
+    "modules": {
+      "ChannelMonitoring": "1.1",
+      "PropertyControl": "1.1"
+    }
+  },
+  "runtime": {
+    "type": "node",
+    "entrypoint": "main.js"
+  },
+  "deployment": [
+    "managed"
+  ],
+  "template": {
+    "name": "soundbase-plugin-template",
+    "version": "1.0.22"
+  },
+  "products": [
+    {
+      "deviceTypeId": "plugin:lectrosonics/dsqd",
+      "manufacturer": {
+        "id": "lectrosonics",
+        "name": "Lectrosonics"
+      },
+      "model": {
+        "id": "dsqd",
+        "name": "DSQD",
+        "displayName": "Lectrosonics DSQD"
+      },
+      "family": {
+        "id": "lectrosonics-dsqd",
+        "name": "DSQD"
+      },
+      "capabilities": {
+        "meters": true,
+        "name": true,
+        "frequency": true,
+        "mute": true,
+        "battery": true
+      },
+      "traits": {
+        "isReceiver": true,
+        "isRackDevice": true,
+        "channelCount": 4
+      },
+      "channelName": {
+        "maxLength": 15,
+        "uppercase": false,
+        "allowsSpaces": true,
+        "allowedChars": "^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$"
+      },
+      "layout": {
+        "meterStyle": "bar",
+        "channel": [
+          {
+            "type": "meter",
+            "bind": "meters.rf1",
+            "metric": "RF_LEVEL",
+            "label": "RF"
+          },
+          {
+            "type": "meter",
+            "bind": "meters.af",
+            "metric": "AUDIO_LEVEL",
+            "label": "Audio"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Mode",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txName",
+            "label": "Transmitter",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.link",
+            "label": "Link",
+            "tone": "success"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.antenna",
+            "label": "Antenna",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "mute",
+            "label": "Mute",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "frequency",
+            "format": "frequency",
+            "unit": "MHz"
+          },
+          {
+            "type": "battery",
+            "bind": "battery",
+            "label": "Battery"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryVolts",
+            "label": "Battery voltage",
+            "unit": "V",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryTimer",
+            "label": "Battery timer",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryWarning",
+            "label": "Battery",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.txMute",
+            "label": "Transmitter muted",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.keysMatch",
+            "label": "Keys match",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txBlock",
+            "label": "Transmitter block",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.audioLevel",
+            "label": "Output level",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.smartNr",
+            "label": "SmartNR",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.groupTuning",
+            "label": "Group",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.talkbackActive",
+            "label": "Talkback",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.testTone",
+            "label": "Test tone",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.scanning",
+            "label": "Scanning",
+            "tone": "warning",
+            "region": "detail"
+          }
+        ],
+        "device": [
+          {
+            "type": "value",
+            "bind": "deviceName",
+            "label": "Unit"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.firmware",
+            "label": "Firmware",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.ipAddress",
+            "label": "IP address",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.panelLock",
+            "label": "Panel locked",
+            "tone": "warning"
+          },
+          {
+            "type": "indicator",
+            "bind": "connection.connected",
+            "label": "Link",
+            "tone": "success"
+          }
+        ]
+      }
+    }
+  ],
+  "deviceConfigFields": [
+    {
+      "id": "host",
+      "type": "textinput",
+      "label": "IP address",
+      "required": true,
+      "help": "The unit's IPv4 address. Lectrosonics units are not found automatically; read the address from the unit's network menu."
+    },
+    {
+      "id": "port",
+      "type": "number",
+      "label": "TCP port",
+      "default": 4080,
+      "min": 1,
+      "max": 65535,
+      "step": 1,
+      "help": "The control port. 4080 unless it was changed on the unit."
+    }
+  ],
+  "pluginConfigFields": [
+    {
+      "id": "discoveryNote",
+      "type": "static-text",
+      "label": "Lectrosonics units do not announce themselves on the network. Add each unit by IP address, or list addresses below so the device picker offers them."
+    },
+    {
+      "id": "addresses",
+      "type": "textinput",
+      "label": "Unit addresses",
+      "default": "",
+      "help": "Comma-separated IP addresses (optionally ip:port) to ask, each time the device picker is open, what unit answers there."
+    },
+    {
+      "id": "simulate",
+      "type": "checkbox",
+      "label": "Simulate a DSQD",
+      "default": false,
+      "help": "Adds a simulated DSQD to the device picker, for trying the plugin with no unit attached."
+    }
+  ],
+  "stateKeys": [
+    "deviceName",
+    "connection",
+    "deviceProperties",
+    "channelName",
+    "frequency",
+    "mute",
+    "meters",
+    "battery",
+    {
+      "key": "x.lectrosonics.mode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.link",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txBlock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.batteryVolts",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.batteryTimer",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.batteryWarning",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txMute",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.keysMatch",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.powered",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.audioLevel",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.smartNr",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.phase",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.groupTuning",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.talkback",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.talkbackActive",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.testTone",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.antenna",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.scanning",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.firmware",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.hardware",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.serial",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.ipAddress",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.macAddress",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.panelLock",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.testTones",
+      "scope": "device",
+      "op": "replace"
+    }
+  ]
+}
