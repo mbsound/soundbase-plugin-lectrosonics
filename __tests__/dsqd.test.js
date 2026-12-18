@@ -484,3 +484,10 @@ test('locale EU allows the whole band', async () => {
     assert.equal(seen.get('frequency').channels[1], 612);
   }, state);
 });
+
+test('every DSQD settings section starts collapsed', async () => {
+  const { PROFILES } = await import('../driver/profiles/index.js');
+  const groups = PROFILES.find((p) => p.key === 'dsqd').propertyGroups;
+  assert.ok(groups.length > 0);
+  assert.deepEqual(groups.filter((g) => g.collapsed !== true).map((g) => g.id), []);
+});

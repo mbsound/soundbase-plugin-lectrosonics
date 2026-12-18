@@ -145,6 +145,21 @@ export const BODY_BYTES = Object.freeze({
 
 export const pageBytes = (poll) => FAST_BYTES * CHANNELS + BODY_BYTES[poll];
 
+/**
+ * Scan. All four receivers scan together (none of them receives audio
+ * meanwhile) across the whole band plus 1 MHz either side, one byte per
+ * 100 kHz point, read back in four pages: `pollsd(offset,width)? $` returns
+ * the fast block and `width` level bytes from `offset`. dBm = byte / 4 - 107.
+ */
+/** The A1B1 band the DSQD covers: 470.100 MHz and 144.3 MHz wide. */
+export const BAND_WIDTH_KHZ = 144_300;
+export const SCAN = Object.freeze({ startKhz: TUNING.minKhz - 1000, stepKhz: 100, points: (BAND_WIDTH_KHZ + 2000) / 100, pages: 4 });
+export const scanPages = () => {
+  const size = Math.ceil(SCAN.points / SCAN.pages);
+  return Array.from({ length: SCAN.pages }, (_, i) => ({ offset: i * size, width: Math.min(size, SCAN.points - i * size) }));
+};
+export const scanLevelDbm = (byte) => byte / 4 - 107;
+
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------

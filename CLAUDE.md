@@ -77,8 +77,13 @@ docs/lectrosonics-protocol.md the wire, in full
 ## The adapter contract
 
 `adapter.js` exports `discoverDevices` and one factory per module its
-products use — which one a device gets is decided by its product's manifest
-`capabilities` (`spectrumAnalyzer` → the first; anything else → the second):
+products use — which ones a device gets is decided by its product's manifest
+`capabilities` (`spectrumAnalyzer` → the first; anything else → the second).
+The DSQD has both: its card, and its own scan as a spectrum view. The host
+opens the spectrum adapter first and waits for it, so its `open()` must not
+wait for the unit; the scan works through the card's one connection, never a
+second one, and sweeps only while the user allows it (it takes every receiver
+off air):
 
 ```js
 export async function discoverDevices(pluginConfig) → Device[]

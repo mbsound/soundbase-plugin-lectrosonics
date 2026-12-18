@@ -31,7 +31,7 @@ export function buildManifest({ version = '0.1.0' } = {}) {
     platforms: ['darwin-arm64', 'darwin-x64', 'win32-x64'],
     repository: 'https://github.com/mbsound/soundbase-plugin-lectrosonics',
     maintainers: [{ name: 'Matt Bell', email: 'matt@mbsound.org' }],
-    contract: { core: '1.5', modules: { ChannelMonitoring: '1.1', PropertyControl: '1.1' } },
+    contract: { core: '1.5', modules: { ChannelMonitoring: '1.1', PropertyControl: '1.1', SpectrumAnalyzer: '1.2' } },
     runtime: { type: 'node', entrypoint: 'main.js' },
     deployment: ['managed'],
     template: { name: 'soundbase-plugin-template', version: '1.0.22' },

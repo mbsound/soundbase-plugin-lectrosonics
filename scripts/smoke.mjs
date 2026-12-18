@@ -20,8 +20,11 @@ const HANDSHAKE = 'SB_PLUGIN_READY ';
 const BOOT_TIMEOUT_MS = 20_000;
 const TRACE_TIMEOUT_MS = 15_000;
 const manifestJson = JSON.parse(readFileSync(new URL('../soundbase-plugin.json', import.meta.url), 'utf8'));
-const isSpectrumProduct = (product) =>
-  manifestJson.products.find((p) => p.deviceTypeId === product)?.capabilities?.spectrumAnalyzer === true;
+// A product that also has meters is a monitored device first (its scan, if any, works through it).
+const isSpectrumProduct = (product) => {
+  const caps = manifestJson.products.find((p) => p.deviceTypeId === product)?.capabilities ?? {};
+  return caps.spectrumAnalyzer === true && caps.meters !== true;
+};
 
 const main = fileURLToPath(new URL('../main.js', import.meta.url));
 const ok = (msg) => process.stdout.write(`  ok    ${msg}\n`);

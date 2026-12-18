@@ -303,6 +303,30 @@ export async function shutdownDiscovery() {
 }
 
 // ---------------------------------------------------------------------------
+// Shared between a device's monitoring and spectrum adapters
+// ---------------------------------------------------------------------------
+
+// A unit takes one control connection, so the spectrum adapter works through
+// the monitoring adapter's live connection rather than opening its own.
+const liveUnits = new Map(); // device id -> connected LecnetDevice
+// Scanning takes every receiver of the unit off air, so it is refused until the
+// user allows it for that device. Kept for as long as the plugin runs.
+const scanAllowed = new Map(); // device id -> boolean
+const activeSweeps = new Map(); // device id -> spectrum adapter that is sweeping
+
+export const isScanAllowed = (id) => scanAllowed.get(id) === true;
+
+async function waitForUnit(id, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const unit = liveUnits.get(id);
+    if (unit && !unit.closed) return unit;
+    if (Date.now() > deadline) return null;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The monitoring adapter
 // ---------------------------------------------------------------------------
 
@@ -337,6 +361,9 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
 
     async close() {
       closed = true;
+      // stop a running scan while the connection is still there to send it on
+      await activeSweeps.get(device.id)?.stopSweep();
+      if (liveUnits.get(device.id) === unit) liveUnits.delete(device.id);
       if (connectedKey) connectedHosts.delete(connectedKey);
       clearTimeout(reconnectTimer);
       clearTimeout(warningTimer);
@@ -345,6 +372,13 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
     },
 
     async setProperty(command) {
+      if (command?.propertyId === 'allowScan' && profile.scan) {
+        if (typeof command.value !== 'boolean') throw new HttpError(400, 'bad_request', 'allowScan takes true or false');
+        scanAllowed.set(device.id, command.value);
+        if (!command.value) await activeSweeps.get(device.id)?.stopSweep();
+        emit(X('allowScan'), command.value);
+        return;
+      }
       if (!unit || unit.closed) throw new HttpError(503, 'device_unavailable', 'the unit is offline; the change was not sent');
       try {
         await profile.apply(unit, command ?? {}, emit);
@@ -392,6 +426,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
       return;
     }
     unit = d;
+    liveUnits.set(device.id, d);
     connectedKey = `${addr.host}:${addr.port}`;
     connectedHosts.add(connectedKey);
     polling = true;
@@ -401,6 +436,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
     emit('connection', { connected: true });
     reportIdentity(identity, emit);
     profile.reportAll(d, emit);
+    if (profile.scan) emit(X('allowScan'), isScanAllowed(device.id));
     warn([]);
   }
 
@@ -414,6 +450,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
 
   function onLost(err) {
     if (closed) return;
+    if (liveUnits.get(device.id) === unit) liveUnits.delete(device.id);
     unit = null;
     emit('connection', { connected: false });
     offlineSince ??= Date.now();
@@ -443,5 +480,104 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
     reconnectTimer.unref?.();
   }
 
+  return adapter;
+}
+
+// ---------------------------------------------------------------------------
+// The spectrum adapter: a unit's own scan, where its profile has one
+// ---------------------------------------------------------------------------
+
+const SWEEP_GAP_MS = 500;
+const UNIT_WAIT_MS = 15_000;
+
+export function createSpectrumAnalyzerAdapter(device, pluginConfig = {}) {
+  const profile = profileFor(device);
+  const scan = profile.scan;
+  const endKhz = scan ? scan.startKhz + (scan.points - 1) * scan.stepKhz : 0;
+  let view = scan ? { from: 0, to: scan.points - 1 } : null; // point indexes, inclusive
+  let sweeping = false;
+  let loop = null;
+
+  const toIndex = (hz) => Math.round((hz / 1000 - scan.startKhz) / scan.stepKhz);
+  const effective = () => ({
+    startHz: (scan.startKhz + view.from * scan.stepKhz) * 1000,
+    stopHz: (scan.startKhz + view.to * scan.stepKhz) * 1000,
+    pointCount: view.to - view.from + 1,
+    resolved: { sweepTimeMs: scan.sweepTimeMs },
+  });
+  const warn = (list) => adapter.onWarnings?.(list);
+
+  const adapter = {
+    onFatal: null,
+    onWarnings: null,
+
+    async open() {
+      // Opened before the card's adapter, so it must not wait for the unit: the
+      // scan's range is fixed by the model, and the unit is needed only to sweep.
+      if (!scan) throw new HttpError(501, 'module_not_supported', `the ${profile.model} has no scan`);
+      const unit = liveUnits.get(device.id);
+      return {
+        capabilities: {
+          minFrequencyHz: scan.startKhz * 1000,
+          maxFrequencyHz: endKhz * 1000,
+          minStepHz: scan.stepKhz * 1000,
+          maxStepHz: scan.stepKhz * 1000,
+        },
+        identity: { model: unit?.identity?.model ?? profile.model, firmware: unit?.identity?.firmware ?? "" },
+      };
+    },
+
+    // The unit always scans its whole band at a fixed step; a narrower view is a slice of it.
+    async applyConfig(cfg = {}) {
+      let from = cfg.startHz != null ? toIndex(cfg.startHz) : view.from;
+      let to = cfg.stopHz != null ? toIndex(cfg.stopHz) : view.to;
+      from = Math.min(Math.max(0, from), scan.points - 2);
+      to = Math.min(Math.max(from + 1, to), scan.points - 1);
+      view = { from, to };
+      return effective();
+    },
+
+    async startSweep(onTrace) {
+      if (sweeping) return;
+      const unit = await waitForUnit(device.id, UNIT_WAIT_MS);
+      if (!unit) throw new HttpError(503, 'device_unavailable', `the ${profile.model} is not connected; its scan works through the connection its channel cards use`);
+      if (!isScanAllowed(device.id)) {
+        throw new HttpError(409, 'scan_not_allowed', `Scanning takes all of the ${profile.model}'s receivers off air. Turn on "Allow scanning" in its settings first.`);
+      }
+      await scan.start(unit);
+      sweeping = true;
+      activeSweeps.set(device.id, adapter);
+      warn([{ id: 'scanning', severity: 'warning', message: `The ${profile.model} is scanning: its receivers carry no audio until the scan is stopped.` }]);
+      loop = (async () => {
+        while (sweeping) {
+          const u = liveUnits.get(device.id);
+          try {
+            if (!u) throw new Error('not connected');
+            const levels = await scan.read(u);
+            if (!sweeping) break;
+            onTrace(levels.slice(view.from, view.to + 1));
+          } catch (err) {
+            if (!sweeping) break;
+            warn([{ id: 'scan-paused', severity: 'warning', message: `The ${profile.model}'s scan cannot be read right now (${err.message}); retrying.` }]);
+          }
+          await new Promise((r) => setTimeout(r, SWEEP_GAP_MS));
+        }
+      })();
+    },
+
+    async stopSweep() {
+      if (!sweeping) return;
+      sweeping = false;
+      if (activeSweeps.get(device.id) === adapter) activeSweeps.delete(device.id);
+      await loop;
+      const unit = liveUnits.get(device.id);
+      if (unit) await scan.stop(unit).catch(() => {});
+      warn([]);
+    },
+
+    async close() {
+      await adapter.stopSweep().catch(() => {});
+    },
+  };
   return adapter;
 }

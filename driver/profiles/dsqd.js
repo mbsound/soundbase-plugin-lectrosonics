@@ -236,7 +236,7 @@ const PRODUCT = {
   manufacturer: MANUFACTURER,
   model: { id: 'dsqd', name: 'DSQD', displayName: 'Lectrosonics DSQD' },
   family: { id: 'lectrosonics-dsqd', name: 'DSQD' },
-  capabilities: { meters: true, name: true, frequency: true, mute: true, battery: true },
+  capabilities: { meters: true, name: true, frequency: true, mute: true, battery: true, spectrumAnalyzer: true },
   traits: { isReceiver: true, isRackDevice: true, channelCount: dsqd.CHANNELS },
   channelName: channelNameRule(dsqd.NAME_BYTES),
   layout: {
@@ -288,10 +288,21 @@ export default {
   channels: dsqd.CHANNELS,
   manifest: {
     product: PRODUCT,
-    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys('testTones', 'audioOutputs', 'lcdBrightness', 'lcdTimeout', 'antennaPower', 'keyType', 'keyStatus', 'keyAction', 'keyResult', 'dhcp', 'netmask', 'gateway', 'tcpPort', 'locale', 'groupTransfer', 'groupTransferResult', ...['U', 'V', 'W', 'X'].flatMap((l) => [`group${l}Name`, `group${l}List`]))],
+    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys('testTones', 'audioOutputs', 'lcdBrightness', 'lcdTimeout', 'antennaPower', 'keyType', 'keyStatus', 'keyAction', 'keyResult', 'dhcp', 'netmask', 'gateway', 'tcpPort', 'locale', 'groupTransfer', 'groupTransferResult', 'allowScan', ...['U', 'V', 'W', 'X'].flatMap((l) => [`group${l}Name`, `group${l}List`]))],
   },
 
   createDevice: ({ host, port }) => new DsqdDevice({ host, port }),
+
+  /** The unit's spectrum scan: the whole band at a fixed step, read as dBm. */
+  scan: {
+    startKhz: dsqd.SCAN.startKhz,
+    stepKhz: dsqd.SCAN.stepKhz,
+    points: dsqd.SCAN.points,
+    sweepTimeMs: 4000,
+    start: (d) => d.startScan(),
+    stop: (d) => d.stopScan(),
+    read: async (d) => (await d.readScan()).map(dsqd.scanLevelDbm),
+  },
   createSimulator: () => new FakeDsqd(),
 
   subscribe(d, emit) {
@@ -335,13 +346,14 @@ export default {
   },
 
   propertyGroups: [
-    { id: 'receiver', label: 'Receiver' },
-    { id: 'talkback', label: 'Talkback' },
-    { id: 'transmitter', label: 'Transmitter' },
-    { id: 'audio', label: 'Audio' },
-    { id: 'frontPanel', label: 'Front panel' },
-    { id: 'encryption', label: 'Encryption' },
+    { id: 'receiver', label: 'Receiver', collapsed: true },
+    { id: 'talkback', label: 'Talkback', collapsed: true },
+    { id: 'transmitter', label: 'Transmitter', collapsed: true },
+    { id: 'audio', label: 'Audio', collapsed: true },
+    { id: 'frontPanel', label: 'Front panel', collapsed: true },
+    { id: 'encryption', label: 'Encryption', collapsed: true },
     { id: 'groupEdit', label: 'Tuning groups', collapsed: true },
+    { id: 'scan', label: 'Scan', collapsed: true },
     { id: 'network', label: 'Network', collapsed: true },
   ],
 
@@ -424,6 +436,8 @@ export default {
       ]),
       devProp('groupTransfer', 'Groups to or from a transmitter (IR)', { type: 'enum', options: GROUP_TRANSFERS }, X('groupTransfer'), { group: 'groupEdit' }),
       { ...readOnly('groupTransferResult', 'Last group transfer', X('groupTransferResult'), { type: 'string' }), scope: 'device', group: 'groupEdit' },
+      // scan: the unit's own spectrum scan, which takes its receivers off air
+      devProp('allowScan', 'Allow scanning (all four receivers stop receiving while a scan runs)', { type: 'boolean' }, X('allowScan'), { group: 'scan' }),
       // network: shown, not changed here (a change needs a restart and can take the unit off the network)
       { ...readOnly('dhcp', 'DHCP', X('dhcp'), { type: 'boolean' }), scope: 'device', group: 'network' },
       { ...readOnly('ipAddress', 'IP address', X('ipAddress'), { type: 'string', format: 'ipv4' }), scope: 'device', group: 'network' },

@@ -225,6 +225,7 @@ export class FakeDsqd extends FakeLecnet {
         f.audioPeak = Math.min(0, f.audio + 12);
         f.antennaA = Math.random() < 0.7 ? f.antennaA : !f.antennaA;
       }
+      if (this.state.mf.scan) this.scanLevels = this.spectrum();
     });
   }
 
@@ -232,6 +233,15 @@ export class FakeDsqd extends FakeLecnet {
     let m;
     if ((m = PAGE_RE.exec(line))) {
       const poll = m[1].toLowerCase();
+      if (poll === 'pollsd') {
+        const [offset, width] = String(m[2] ?? '').split(',').map(Number);
+        if (!(offset >= 0 && width > 0 && offset + width <= dsqd.SCAN.points)) return 'ERROR';
+        const w = new HexWriter();
+        writeFast(w, this.state);
+        const levels = this.scanLevels ?? [];
+        for (let i = 0; i < width; i++) w.u8(levels[offset + i] ?? 0);
+        return `OK $${w.toHex()}`;
+      }
       if (poll === 'polltt' && !this.state.testTones) return 'ERROR';
       if (!['pollrx', 'polltx', 'pollmf', 'pollug', 'polltt'].includes(poll)) return 'ERROR';
       return `OK $${buildPage(poll, this.state)}`;
@@ -248,6 +258,24 @@ export class FakeDsqd extends FakeLecnet {
     if ((m = SET_RE.exec(line))) return this.set(m[1].toLowerCase(), m[2], m[3]) ? 'OK' : 'ERROR';
     if ((m = /^([a-z]+)(?:\((\d)\))?$/i.exec(line))) return this.action(m[1].toLowerCase(), m[2] ? Number(m[2]) : null) ? 'OK' : 'ERROR';
     return 'ERROR';
+  }
+
+  /**
+   * What a scan finds: a noise floor around -100 dBm and a carrier at each
+   * channel's frequency, plus a few strangers. Level bytes, dBm = byte / 4 - 107.
+   */
+  spectrum() {
+    const { startKhz, stepKhz, points } = dsqd.SCAN;
+    const carriers = [...this.state.channels.map((c) => c.rx.frequencyKhz), 548_000, 571_300, 590_150].map((khz) => ({ khz, dbm: -55 - Math.random() * 15 }));
+    return Array.from({ length: points }, (_, i) => {
+      const khz = startKhz + i * stepKhz;
+      let dbm = -101 + Math.random() * 4;
+      for (const c of carriers) {
+        const off = Math.abs(khz - c.khz);
+        if (off <= 300) dbm = Math.max(dbm, c.dbm - off / 20);
+      }
+      return Math.max(0, Math.min(255, Math.round((dbm + 107) * 4)));
+    });
   }
 
   /** Actions with no value: IR transfers and key creation. `irFails` makes the next transfer fail. */
@@ -269,6 +297,9 @@ export class FakeDsqd extends FakeLecnet {
       case 'usrgrpsend':
       case 'usrgrpget':
         return ir();
+      case 'scaninit':
+        this.scanLevels = null;
+        return true;
       case 'createkey':
         if (s.mf.keyPolicy === 0) return false;
         s.mf.rxHasKey = true;
@@ -392,6 +423,7 @@ export class FakeDsqd extends FakeLecnet {
         return true;
       case 'scan':
         s.mf.scan = num(values[0]) === 1;
+        if (s.mf.scan) this.scanLevels = this.spectrum();
         return true;
       case 'locale':
         return true;

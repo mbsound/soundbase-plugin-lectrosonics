@@ -33,6 +33,14 @@ export const DSQD_DIALECT = Object.freeze({
   initialPolls: ['pollrx', 'polltx', 'pollmf', 'pollug'],
 
   parsePage(poll, hex, device) {
+    if (poll.startsWith('pollsd(')) {
+      // a scan page: the fast block, then one level byte per point
+      const [offset, width] = poll.slice(7, -1).split(',').map(Number);
+      const fastBytes = dsqd.FAST_BYTES * dsqd.CHANNELS;
+      if (hex.length / 2 < fastBytes + width) throw new LecnetError(`${device.host} sent a scan page of ${hex.length / 2} bytes; expected ${fastBytes + width}`);
+      const page = dsqd.parsePage('pollrx', hex.slice(0, fastBytes * 2));
+      return { events: { fast: page.fast, scanPage: { offset, levels: [...Buffer.from(hex.slice(fastBytes * 2, (fastBytes + width) * 2), 'hex')] } } };
+    }
     const expected = dsqd.pageBytes(poll);
     if (hex.length / 2 < expected - (poll === 'pollmf' ? 2 : 0)) {
       throw new LecnetError(`${device.host} sent a ${poll} page of ${hex.length / 2} bytes; expected ${expected}`);
@@ -204,6 +212,29 @@ export class DsqdDevice extends LecnetDevice {
     }
     if (frequencies) await this.send(`usrgrpfreq(${g})=$${dsqd.groupWire(frequencies)}`);
     return (await this.poll('pollug'))?.events?.ug;
+  }
+
+  // --- scan ----------------------------------------------------------------------
+
+  /** Start scanning; all four receivers stop receiving until it is stopped. `clear` drops the stored scan first. */
+  async startScan({ clear = true } = {}) {
+    if (clear) await this.send('scaninit');
+    await this.send('scan=1');
+  }
+
+  async stopScan() {
+    await this.send('scan=0');
+  }
+
+  /** The stored scan, every point: raw level bytes, read page by page. */
+  async readScan() {
+    const levels = new Array(dsqd.SCAN.points).fill(0);
+    for (const { offset, width } of dsqd.scanPages()) {
+      const parsed = await this.poll(`pollsd(${offset},${width})`);
+      if (!parsed) throw new LecnetError(`the ${this.dialect.model} did not return its scan`);
+      parsed.events.scanPage.levels.forEach((b, i) => (levels[offset + i] = b));
+    }
+    return levels;
   }
 
   async setDescription(text) {
