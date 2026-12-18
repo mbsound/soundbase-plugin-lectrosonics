@@ -49,7 +49,7 @@ export function defaultState() {
         mute: i === 3,
         talkback: false,
         talkbackOutput: 1,
-        groupTuning: 0,
+        groupTuning: i === 0 || i === 2 ? 1 : 0,
         name: d.name,
         compat: d.compat,
         frequencyKhz: d.frequencyKhz,
@@ -97,7 +97,7 @@ export function defaultState() {
       })),
     })),
     groups: [
-      { name: 'U', frequencies: [470_100, 470_500] },
+      { name: 'MAIN', frequencies: [470_100, 512_125, 518_550, 527_300, 541_975, 600_000] },
       { name: 'V', frequencies: [] },
       { name: 'W', frequencies: [] },
       { name: 'X', frequencies: [] },

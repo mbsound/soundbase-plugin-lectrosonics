@@ -232,3 +232,37 @@ test('a pair in vector diversity shows antenna A and B levels on both its cards;
   assert.deepEqual(seen.get('battery').channels[2], { percent: 100 }, 'the pair reads its transmitter battery on its first channel');
   assert.equal(seen.get('x.lectrosonics.antenna').channels[1], 'A+B');
 });
+
+test('group tuning: the card shows the entry the channel is on, or that it is off the list', async () => {
+  const { reportGroups } = await import('../driver/profiles/dsqd.js');
+  const ug = [{ id: 'U', name: 'MAIN', frequencies: [470_100, 512_125, 527_300] }, { id: 'V', name: 'V', frequencies: [] }];
+  const rx = [
+    { groupTuning: 1, frequencyKhz: 527_300 },
+    { groupTuning: 1, frequencyKhz: 530_000 },
+    { groupTuning: 0, frequencyKhz: 512_125 },
+    { groupTuning: 2, frequencyKhz: 512_125 },
+  ];
+  const seen = new Map();
+  reportGroups((k, v) => seen.set(k, v), rx, ug);
+  assert.deepEqual(seen.get('x.lectrosonics.groupChannel').channels, { 1: 'U-03', 2: 'U --', 3: '', 4: 'V --' });
+  assert.deepEqual(seen.get('x.lectrosonics.groupEntry').channels, { 1: '03 · 527.300 MHz', 2: '', 3: '', 4: '' });
+});
+
+test('group tuning: each group with entries offers them, and picking one tunes the channel', async () => {
+  const { default: profile } = await import('../driver/profiles/dsqd.js');
+  await withUnit(async (d, fake) => {
+    await d.open();
+    const props = profile.properties(d);
+    const u = props.find((p) => p.id === 'groupEntryU');
+    assert.equal(u.label, 'Group U (MAIN) frequency');
+    assert.deepEqual(u.visibleWhen, { property: 'groupTuning', in: ['U'] });
+    assert.equal(u.value.options[3], '04 · 527.300 MHz');
+    assert.equal(props.find((p) => p.id === 'groupEntryV'), undefined, 'an empty group offers no list');
+    const seen = new Map();
+    await profile.apply(d, { propertyId: 'groupEntryU', channelIndex: 1, value: '06 · 600.000 MHz' }, (k, v) => seen.set(k, v));
+    assert.equal(fake.state.channels[0].rx.frequencyKhz, 600_000);
+    assert.ok(fake.log.includes('rxfreq(1)=600000'));
+    assert.equal(seen.get('x.lectrosonics.groupChannel').channels[1], 'U-06');
+    await assert.rejects(profile.apply(d, { propertyId: 'groupEntryU', channelIndex: 1, value: '99 · 1.000 MHz' }, () => {}), (e) => e.status === 400);
+  });
+});

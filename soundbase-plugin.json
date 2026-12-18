@@ -114,6 +114,15 @@
             "format": "text"
           },
           {
+            "type": "value",
+            "bind": "x.lectrosonics.groupChannel",
+            "label": "Group",
+            "format": "text",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.groupChannel"
+            }
+          },
+          {
             "type": "indicator",
             "bind": "mute",
             "label": "Mute",
@@ -1851,6 +1860,16 @@
     },
     {
       "key": "x.lectrosonics.rfLabel",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.groupChannel",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.groupEntry",
       "scope": "channel",
       "op": "merge"
     },

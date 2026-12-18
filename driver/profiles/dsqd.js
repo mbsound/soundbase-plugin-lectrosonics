@@ -115,9 +115,34 @@ export function reportMf(emit, mf) {
   emit(X('panelLock'), mf.panelLock);
 }
 
+/**
+ * Group tuning: groups U-X are lists of up to 32 frequencies stored in the
+ * unit. With a group selected the receiver steps through that list; any
+ * frequency can still be set. The card shows the entry the channel is on,
+ * "U-03", or "U --" when its frequency is not in the group.
+ */
+const groupOf = (ug, r) => (r && r.groupTuning > 0 ? ug?.[r.groupTuning - 1] ?? null : null);
+const entryLabel = (n, khz) => `${String(n).padStart(2, '0')} · ${(khz / 1000).toFixed(3)} MHz`;
+export const groupEntries = (group) => (group?.frequencies ?? []).map((khz, i) => entryLabel(i + 1, khz));
+
+export function reportGroups(emit, rx, ug) {
+  if (!rx) return;
+  emit(X('groupChannel'), perChannel(rx, (r) => {
+    if (!r.groupTuning) return '';
+    const letter = dsqd.GROUP_TUNING[r.groupTuning] ?? '?';
+    const at = groupOf(ug, r)?.frequencies.indexOf(r.frequencyKhz) ?? -1;
+    return at >= 0 ? `${letter}-${String(at + 1).padStart(2, '0')}` : `${letter} --`;
+  }));
+  emit(X('groupEntry'), perChannel(rx, (r) => {
+    const g = groupOf(ug, r);
+    const at = g?.frequencies.indexOf(r.frequencyKhz) ?? -1;
+    return at >= 0 ? entryLabel(at + 1, r.frequencyKhz) : '';
+  }));
+}
+
 const reportTt = (emit, tt) => emit(X('testTone'), perChannel(tt, (on) => on));
 
-const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
+const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
 
 const PRODUCT = {
   deviceTypeId: productId(KEY),
@@ -137,6 +162,7 @@ const PRODUCT = {
       { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text' },
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success' },
       { type: 'value', bind: X('antenna'), label: 'Antenna', format: 'text' },
+      { type: 'value', bind: X('groupChannel'), label: 'Group', format: 'text', visibleWhen: { bind: X('groupChannel') } },
       { type: 'indicator', bind: 'mute', label: 'Mute', tone: 'warning' },
       { type: 'value', bind: 'frequency', format: 'frequency', unit: 'MHz' },
       { type: 'battery', bind: 'battery', label: 'Battery' },
@@ -176,7 +202,11 @@ export default {
 
   subscribe(d, emit) {
     d.on('fast', (fast) => reportFast(emit, fast, d.state.rx));
-    d.on('rx', (rx) => reportRx(emit, rx, d.identity?.hardware));
+    d.on('rx', (rx) => {
+      reportRx(emit, rx, d.identity?.hardware);
+      reportGroups(emit, rx, d.state.ug);
+    });
+    d.on('ug', (ug) => reportGroups(emit, d.state.rx, ug));
     d.on('tx', (tx) => reportTx(emit, tx, d.state.rx, d.state.fast));
     d.on('mf', (mf) => reportMf(emit, mf));
     d.on('tt', (tt) => reportTt(emit, tt));
@@ -186,6 +216,7 @@ export default {
     const { fast, rx, tx, mf, tt } = d.state;
     emit(X('testTones'), !!d.features.testTones);
     if (rx) reportRx(emit, rx, d.identity?.hardware);
+    reportGroups(emit, rx, d.state.ug);
     if (fast) reportFast(emit, fast, rx);
     if (tx) reportTx(emit, tx, rx, fast);
     if (mf) reportMf(emit, mf);
@@ -207,6 +238,16 @@ export default {
       chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'receiver' }),
       chProp('diversityMode', 'Diversity (sets both channels of the pair)', { type: 'enum', options: [...dsqd.diversityModes(d?.identity?.hardware)] }, X('diversityMode'), { group: 'receiver' }),
       chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...dsqd.GROUP_TUNING] }, X('groupTuning'), { group: 'receiver' }),
+      // one list per group, shown while that group is selected; a group with no entries offers none
+      ...(d?.state?.ug ?? [])
+        .map((g, i) => ({ g, letter: dsqd.GROUP_TUNING[i + 1] }))
+        .filter(({ g }) => g.frequencies.length > 0)
+        .map(({ g, letter }) =>
+          chProp(`groupEntry${letter}`, `Group ${letter}${g.name && g.name !== letter ? ` (${g.name})` : ''} frequency`, { type: 'enum', options: groupEntries(g) }, X('groupEntry'), {
+            group: 'receiver',
+            visibleWhen: { property: 'groupTuning', in: [letter] },
+          }),
+        ),
       chProp('audioLevel', 'Audio output level', { type: 'number', min: dsqd.AUDIO_LEVEL.min, max: dsqd.AUDIO_LEVEL.max, step: 1, unit: 'dB' }, X('audioLevel'), { group: 'audio' }),
       chProp('smartNr', 'Smart noise reduction', { type: 'enum', options: [...dsqd.SMART_NR] }, X('smartNr'), { group: 'audio' }),
       chProp('phase', 'Audio phase', { type: 'enum', options: ['Normal', 'Inverted'] }, X('phase'), { group: 'audio' }),
@@ -216,7 +257,10 @@ export default {
 
   async apply(d, command, emit) {
     const v = valueReader(command, dsqd.CHANNELS);
-    const showRx = (rx) => reportRx(emit, rx, d.identity?.hardware);
+    const showRx = (rx) => {
+      reportRx(emit, rx, d.identity?.hardware);
+      reportGroups(emit, rx, d.state.ug);
+    };
     switch (command.propertyId) {
       case 'deviceName':
         return reportMf(emit, await d.setDescription(v.text()));
@@ -259,6 +303,15 @@ export default {
       case 'diversityMode': {
         const ch = v.channel();
         return showRx(await d.setDiversity(ch, v.option(dsqd.diversityModes(d.identity?.hardware))));
+      }
+      case 'groupEntryU':
+      case 'groupEntryV':
+      case 'groupEntryW':
+      case 'groupEntryX': {
+        const ch = v.channel();
+        const g = d.state.ug?.[dsqd.GROUP_TUNING.indexOf(command.propertyId.slice(-1)) - 1];
+        const khz = g?.frequencies[v.option(groupEntries(g))];
+        return showRx(await d.setChannel(ch, 'frequencyKhz', khz));
       }
       case 'testTone': {
         const ch = v.channel();
