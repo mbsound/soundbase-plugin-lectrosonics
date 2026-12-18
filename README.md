@@ -5,20 +5,27 @@ equipment into SoundBase's device monitoring: one card per channel with RF and
 audio meters, transmitter battery, link, frequency and name, and the receiver's
 settings editable from SoundBase.
 
-**Status: 0.1.0, first release, not yet run against a unit.** The DSQD is the
-first model. M2T, IFBT2, OctoPack2, Venue 2 and DR are planned, in that order,
-on the same driver.
+**Status: 0.2.0. Every model is built against the protocol and tested against
+simulated units; none has yet been run against real hardware.**
 
-| Model | Connection | Channels | In this release |
+| Model | Channels | On the card | Settable from SoundBase |
 |---|---|---|---|
-| DSQD, DSQD/AES3 | Ethernet, TCP 4080 | 4 | Meters, link, battery, frequency, name, mute, power, compatibility mode, group tuning, output level, SmartNR, phase, test tone, unit description |
+| DSQD, DSQD/AES3 | 4 | RF and audio meters, link, antenna, battery, transmitter, mode | frequency, name, mute, power, compatibility mode, group tuning, output level, SmartNR, phase, test tone |
+| M2T, M2T-X (all variants) | 2 | input meters, clip, RF on, power, mode, beltpack settings | frequency, name, mute, RF on, RF power, mode, per-input name, mute, type, level, trim, phase |
+| IFBT2.0 (all variants) | 2 | audio meter, RF on, power, mode, receiver type and block | frequency, name, mute, RF on, RF power, mode, group, input type and trim, rolloff, phase, test tone |
+| Venue 2 (VRM2WB) | 6 slots | RF and audio meters, link, battery, transmitter, mode, pilot | frequency, name, mute, power, mode, diversity, squelch, group, talkback, output level, SmartNR, phase, panel lock, antenna power |
+| OctoPack2 | 8 (4 modules) | RF and audio meters, link, battery, mode | frequency, name, power, mode, phase, SmartNR, squelch, output level |
+| DR | 6 slots | RF and audio meters, link, battery, transmitter, output type | frequency, name, mute, power, output and monitor levels |
+
+The DSR4, DSR, DCR822 and the original Venue connect by USB only and are not
+covered by this network plugin.
 
 ## Adding a unit
 
 Lectrosonics units do not announce themselves on the network, so SoundBase
 cannot find them on its own:
 
-- **Add a device** → choose *Lectrosonics DSQD* → enter the unit's IP address
+- **Add a device** → choose the model → enter the unit's IP address
   (from its front-panel network menu). The control port is 4080 unless it was
   changed on the unit.
 - Or list addresses in the plugin settings (**Unit addresses**, comma
@@ -28,8 +35,8 @@ cannot find them on its own:
 The unit takes one control connection at a time: close Wireless Designer's
 connection to a unit before adding it here.
 
-**Simulate a DSQD** in the plugin settings adds a simulated unit, for trying the
-plugin with nothing attached.
+**Simulate units** in the plugin settings adds one simulated unit of each model,
+for trying the plugin with nothing attached.
 
 SoundBase 2.28 also drives the DSQD natively. Add each unit through one or the
 other, not both.
@@ -52,7 +59,7 @@ Add `--trace` to see every line sent and received.
 npm ci
 npm test          # driver, simulator and the adapter through the real shell
 npm run doctor    # is the plugin well-formed
-npm run smoke     # boots it as SoundBase does; SB_LECTRO_SIMULATE=1 adds the simulated unit
+npm run smoke     # boots it as SoundBase does; SB_LECTRO_SIMULATE=1 adds the simulated units
 ```
 
 `docs/lectrosonics-protocol.md` describes the wire. `CLAUDE.md` describes the

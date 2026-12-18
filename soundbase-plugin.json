@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "lectrosonics",
   "name": "Lectrosonics Wireless",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "platforms": [
     "darwin-arm64",
@@ -243,6 +243,1370 @@
           }
         ]
       }
+    },
+    {
+      "deviceTypeId": "plugin:lectrosonics/m2t",
+      "manufacturer": {
+        "id": "lectrosonics",
+        "name": "Lectrosonics"
+      },
+      "model": {
+        "id": "m2t",
+        "name": "M2T",
+        "displayName": "Lectrosonics M2T"
+      },
+      "family": {
+        "id": "lectrosonics-m2t",
+        "name": "M2T"
+      },
+      "capabilities": {
+        "meters": true,
+        "name": true,
+        "frequency": true,
+        "mute": true
+      },
+      "traits": {
+        "isTransmitter": true,
+        "isIem": true,
+        "isRackDevice": true,
+        "channelCount": 2
+      },
+      "channelName": {
+        "maxLength": 15,
+        "uppercase": false,
+        "allowsSpaces": true,
+        "allowedChars": "^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$"
+      },
+      "layout": {
+        "meterStyle": "bar",
+        "channel": [
+          {
+            "type": "meter",
+            "bind": "meters.af",
+            "metric": "AUDIO_LEVEL",
+            "label": "Input 1"
+          },
+          {
+            "type": "meter",
+            "bind": "meters.afR",
+            "metric": "AUDIO_LEVEL_RIGHT",
+            "label": "Input 2"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Mode",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.rfPower",
+            "label": "Power",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.rfEnabled",
+            "label": "RF on",
+            "tone": "success"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.input1Clip",
+            "label": "Clip 1",
+            "tone": "destructive"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.input2Clip",
+            "label": "Clip 2",
+            "tone": "destructive"
+          },
+          {
+            "type": "indicator",
+            "bind": "mute",
+            "label": "Mute",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "frequency",
+            "format": "frequency",
+            "unit": "MHz"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input1Name",
+            "label": "Input 1 name",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.input1Mute",
+            "label": "Input 1 muted",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input1Type",
+            "label": "Input 1 type",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input1Level",
+            "label": "Input 1 level",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input1Trim",
+            "label": "Input 1 trim",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input1Phase",
+            "label": "Input 1 phase",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input2Name",
+            "label": "Input 2 name",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.input2Mute",
+            "label": "Input 2 muted",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input2Type",
+            "label": "Input 2 type",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input2Level",
+            "label": "Input 2 level",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input2Trim",
+            "label": "Input 2 trim",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.input2Phase",
+            "label": "Input 2 phase",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.pllLocked",
+            "label": "Locked",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.beltpackName",
+            "label": "Beltpack name",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.beltpackMixMode",
+            "label": "Beltpack mix",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.beltpackPreGain",
+            "label": "Beltpack gain",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.beltpackLimiter",
+            "label": "Beltpack limiter",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.beltpackBatteryType",
+            "label": "Beltpack battery",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.beltpackLocked",
+            "label": "Beltpack locked",
+            "tone": "warning",
+            "region": "detail"
+          }
+        ],
+        "device": [
+          {
+            "type": "value",
+            "bind": "deviceName",
+            "label": "Unit"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.firmware",
+            "label": "Firmware",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.ipAddress",
+            "label": "IP address",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.rfBand",
+            "label": "Band",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.keyPolicy",
+            "label": "Key policy",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.panelLock",
+            "label": "Panel locked",
+            "tone": "warning"
+          },
+          {
+            "type": "indicator",
+            "bind": "connection.connected",
+            "label": "Link",
+            "tone": "success"
+          }
+        ]
+      }
+    },
+    {
+      "deviceTypeId": "plugin:lectrosonics/ifbt2",
+      "manufacturer": {
+        "id": "lectrosonics",
+        "name": "Lectrosonics"
+      },
+      "model": {
+        "id": "ifbt2",
+        "name": "IFBT2",
+        "displayName": "Lectrosonics IFBT2"
+      },
+      "family": {
+        "id": "lectrosonics-ifbt2",
+        "name": "IFBT2"
+      },
+      "capabilities": {
+        "meters": true,
+        "name": true,
+        "frequency": true,
+        "mute": true
+      },
+      "traits": {
+        "isTransmitter": true,
+        "isIem": true,
+        "isRackDevice": true,
+        "channelCount": 2
+      },
+      "channelName": {
+        "maxLength": 15,
+        "uppercase": false,
+        "allowsSpaces": true,
+        "allowedChars": "^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$"
+      },
+      "layout": {
+        "meterStyle": "bar",
+        "channel": [
+          {
+            "type": "meter",
+            "bind": "meters.af",
+            "metric": "AUDIO_LEVEL",
+            "label": "Audio"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Mode",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.rfPower",
+            "label": "RF power",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.rfEnabled",
+            "label": "RF on",
+            "tone": "success"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.audioClip",
+            "label": "Clip",
+            "tone": "destructive"
+          },
+          {
+            "type": "indicator",
+            "bind": "mute",
+            "label": "Mute",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "frequency",
+            "format": "frequency",
+            "unit": "MHz"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.inputType",
+            "label": "Input",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.inputTrim",
+            "label": "Input trim",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.rolloff",
+            "label": "Rolloff",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.phase",
+            "label": "Phase",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.groupTuning",
+            "label": "Group",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.receiverType",
+            "label": "Receiver",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.receiverBlock",
+            "label": "Receiver block",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.receiverName",
+            "label": "Receiver name",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.receiverBattery",
+            "label": "Receiver battery",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.receiverPanelLock",
+            "label": "Receiver locked",
+            "tone": "warning",
+            "region": "detail"
+          }
+        ],
+        "device": [
+          {
+            "type": "value",
+            "bind": "deviceName",
+            "label": "Unit"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.firmware",
+            "label": "Firmware",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.ipAddress",
+            "label": "IP address",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.band",
+            "label": "Band",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.panelLock",
+            "label": "Panel locked",
+            "tone": "warning"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.testToneEnabled",
+            "label": "Test tone",
+            "tone": "warning"
+          },
+          {
+            "type": "indicator",
+            "bind": "connection.connected",
+            "label": "Link",
+            "tone": "success"
+          }
+        ]
+      }
+    },
+    {
+      "deviceTypeId": "plugin:lectrosonics/venue2",
+      "manufacturer": {
+        "id": "lectrosonics",
+        "name": "Lectrosonics"
+      },
+      "model": {
+        "id": "venue2",
+        "name": "Venue 2",
+        "displayName": "Lectrosonics Venue 2"
+      },
+      "family": {
+        "id": "lectrosonics-venue2",
+        "name": "Venue 2"
+      },
+      "capabilities": {
+        "meters": true,
+        "name": true,
+        "frequency": true,
+        "mute": true,
+        "battery": true
+      },
+      "traits": {
+        "isReceiver": true,
+        "isRackDevice": true,
+        "channelCount": 6
+      },
+      "channelName": {
+        "maxLength": 15,
+        "uppercase": false,
+        "allowsSpaces": true,
+        "allowedChars": "^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$"
+      },
+      "layout": {
+        "meterStyle": "bar",
+        "channel": [
+          {
+            "type": "meter",
+            "bind": "meters.rf1",
+            "metric": "RF_LEVEL",
+            "label": "RF"
+          },
+          {
+            "type": "meter",
+            "bind": "meters.af",
+            "metric": "AUDIO_LEVEL",
+            "label": "Audio"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Mode",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txName",
+            "label": "Transmitter",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.link",
+            "label": "Link",
+            "tone": "success"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.antenna",
+            "label": "Antenna",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "mute",
+            "label": "Mute",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "frequency",
+            "format": "frequency",
+            "unit": "MHz"
+          },
+          {
+            "type": "battery",
+            "bind": "battery",
+            "label": "Battery"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.slotPresent",
+            "label": "Module fitted",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.rxBlock",
+            "label": "Module block",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.pilotBlock",
+            "label": "Pilot block",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txBlock",
+            "label": "Narrowband block",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.stepSize",
+            "label": "Step size",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryVolts",
+            "label": "Battery voltage",
+            "unit": "V",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryTimer",
+            "label": "Battery timer",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryWarning",
+            "label": "Battery",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryType",
+            "label": "Battery type",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.audioLevel",
+            "label": "Output level",
+            "unit": "dBu",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.smartNr",
+            "label": "SmartNR",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.groupTuning",
+            "label": "Group",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.diversityMode",
+            "label": "Diversity",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.pilotTone",
+            "label": "Pilot tone",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.squelchBypass",
+            "label": "Pilot squelch bypass",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.powered",
+            "label": "Module powered",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.talkbackActive",
+            "label": "Talkback",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.scanning",
+            "label": "Scanning",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.moduleHardware",
+            "label": "Module",
+            "format": "text",
+            "region": "detail"
+          }
+        ],
+        "device": [
+          {
+            "type": "value",
+            "bind": "deviceName",
+            "label": "Unit"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.firmware",
+            "label": "Firmware",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.ipAddress",
+            "label": "IP address",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.panelLock",
+            "label": "Panel locked",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.antennaPower",
+            "label": "Antenna power",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "connection.connected",
+            "label": "Link",
+            "tone": "success"
+          }
+        ]
+      }
+    },
+    {
+      "deviceTypeId": "plugin:lectrosonics/octopack2",
+      "manufacturer": {
+        "id": "lectrosonics",
+        "name": "Lectrosonics"
+      },
+      "model": {
+        "id": "octopack2",
+        "name": "OctoPack2",
+        "displayName": "Lectrosonics OctoPack2"
+      },
+      "family": {
+        "id": "lectrosonics-octopack2",
+        "name": "OctoPack2"
+      },
+      "capabilities": {
+        "meters": true,
+        "name": true,
+        "frequency": true,
+        "battery": true
+      },
+      "traits": {
+        "isReceiver": true,
+        "isRackDevice": true,
+        "channelCount": 8
+      },
+      "channelName": {
+        "maxLength": 16,
+        "uppercase": false,
+        "allowsSpaces": true,
+        "allowedChars": "^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$"
+      },
+      "layout": {
+        "meterStyle": "bar",
+        "channel": [
+          {
+            "type": "meter",
+            "bind": "meters.rf1",
+            "metric": "RF_LEVEL",
+            "label": "RF"
+          },
+          {
+            "type": "meter",
+            "bind": "meters.af",
+            "metric": "AUDIO_LEVEL",
+            "label": "Audio"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.moduleType",
+            "label": "Module",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Mode",
+            "format": "text",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.link",
+            "label": "Link",
+            "tone": "success",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.antenna",
+            "label": "Antenna",
+            "format": "text",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.slotPresent",
+            "label": "Module fitted",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "frequency",
+            "format": "frequency",
+            "unit": "MHz",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "battery",
+            "bind": "battery",
+            "label": "Battery",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.moduleBand",
+            "label": "Band",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.pilotBlock",
+            "label": "Pilot block",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.powered",
+            "label": "Module powered",
+            "tone": "success",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.pilotTone",
+            "label": "Pilot tone",
+            "tone": "success",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.pilotSquelchBypass",
+            "label": "Pilot squelch bypassed",
+            "tone": "warning",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryVolts",
+            "label": "Battery voltage",
+            "unit": "V",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryTimer",
+            "label": "Battery timer",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryWarning",
+            "label": "Battery",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryType",
+            "label": "Battery type",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txBlock",
+            "label": "Transmitter block",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txStepSize",
+            "label": "Transmitter step",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.audioLevel",
+            "label": "Output level",
+            "unit": "dBu",
+            "format": "integer",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.phase",
+            "label": "Phase",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.smartNr",
+            "label": "SmartNR",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.groupTuning",
+            "label": "Group",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.userGroupU",
+            "label": "User group U",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.userGroupV",
+            "label": "User group V",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.diversityMode",
+            "label": "Diversity",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mixMode",
+            "label": "Mix",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.talkbackActive",
+            "label": "Talkback",
+            "tone": "warning",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.scanning",
+            "label": "Scanning",
+            "tone": "warning",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.modulePanelLock",
+            "label": "Module panel locked",
+            "tone": "warning",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.moduleId",
+            "label": "Module hardware",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.moduleFirmware",
+            "label": "Module firmware",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          }
+        ],
+        "device": [
+          {
+            "type": "value",
+            "bind": "deviceName",
+            "label": "Unit"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.firmware",
+            "label": "Firmware",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.ipAddress",
+            "label": "IP address",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "connection.connected",
+            "label": "Link",
+            "tone": "success"
+          }
+        ]
+      }
+    },
+    {
+      "deviceTypeId": "plugin:lectrosonics/dr",
+      "manufacturer": {
+        "id": "lectrosonics",
+        "name": "Lectrosonics"
+      },
+      "model": {
+        "id": "dr",
+        "name": "DR",
+        "displayName": "Lectrosonics DR"
+      },
+      "family": {
+        "id": "lectrosonics-dsw",
+        "name": "DSW"
+      },
+      "capabilities": {
+        "meters": true,
+        "name": true,
+        "frequency": true,
+        "mute": true,
+        "battery": true
+      },
+      "traits": {
+        "isReceiver": true,
+        "isRackDevice": true,
+        "channelCount": 6
+      },
+      "channelName": {
+        "maxLength": 15,
+        "uppercase": false,
+        "allowsSpaces": true,
+        "allowedChars": "^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$"
+      },
+      "layout": {
+        "meterStyle": "bar",
+        "channel": [
+          {
+            "type": "meter",
+            "bind": "meters.rf1",
+            "metric": "RF_LEVEL",
+            "label": "RF"
+          },
+          {
+            "type": "meter",
+            "bind": "meters.af",
+            "metric": "AUDIO_LEVEL",
+            "label": "Audio"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txName",
+            "label": "Transmitter",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.link",
+            "label": "Link",
+            "tone": "success"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.antenna",
+            "label": "Antenna",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "mute",
+            "label": "Mute",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "frequency",
+            "format": "frequency",
+            "unit": "MHz"
+          },
+          {
+            "type": "battery",
+            "bind": "battery",
+            "label": "Battery"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryVolts",
+            "label": "Battery voltage",
+            "unit": "V",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryTimer",
+            "label": "Battery timer",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryWarning",
+            "label": "Battery",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.txMute",
+            "label": "Transmitter muted",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.keysMatch",
+            "label": "Keys match",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txModel",
+            "label": "Transmitter model",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txFirmware",
+            "label": "Transmitter firmware",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txGain",
+            "label": "Transmitter gain",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.block",
+            "label": "Block",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.audioLevel",
+            "label": "Output level",
+            "unit": "dBu",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.outputType",
+            "label": "Output",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.monitorLevel",
+            "label": "Monitor level",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.monitorMute",
+            "label": "Monitor muted",
+            "tone": "warning",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.smartNr",
+            "label": "SmartNR",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.phase",
+            "label": "Phase",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.powered",
+            "label": "Module powered",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.modulePresent",
+            "label": "Module fitted",
+            "tone": "success",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.scanning",
+            "label": "Scanning",
+            "tone": "warning",
+            "region": "detail"
+          }
+        ],
+        "device": [
+          {
+            "type": "value",
+            "bind": "deviceName",
+            "label": "Unit"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.firmware",
+            "label": "Firmware",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.ipAddress",
+            "label": "IP address",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.panelLock",
+            "label": "Panel locked",
+            "tone": "warning"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.antennaPower",
+            "label": "Antenna power",
+            "format": "text"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.audioOutputs",
+            "label": "Outputs",
+            "format": "text"
+          },
+          {
+            "type": "indicator",
+            "bind": "connection.connected",
+            "label": "Link",
+            "tone": "success"
+          }
+        ]
+      }
     }
   ],
   "deviceConfigFields": [
@@ -268,7 +1632,7 @@
     {
       "id": "discoveryNote",
       "type": "static-text",
-      "label": "Lectrosonics units (DSQD) do not announce themselves on the network. Add each unit by IP address, or list addresses below so the device picker offers them."
+      "label": "Lectrosonics units (DSQD, M2T, IFBT2, Venue 2, OctoPack2, DR) do not announce themselves on the network. Add each unit by IP address, or list addresses below so the device picker offers them."
     },
     {
       "id": "addresses",
@@ -426,6 +1790,356 @@
     },
     {
       "key": "x.lectrosonics.testTones",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.rfEnabled",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.rfPower",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.pllLocked",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Name",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Name",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Mute",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Mute",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Clip",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Clip",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Level",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Level",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Trim",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Trim",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Type",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Type",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Phase",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Phase",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackMixMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackPreGain",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackLimiter",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackBatteryType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackLocked",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.rfBand",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.keyPolicy",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.audioClip",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.inputTrim",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.inputType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.rolloff",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverBlock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverBattery",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverPanelLock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.band",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.testToneEnabled",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.testToneFrequency",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.testToneLevel",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.slotPresent",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.squelchBypass",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.diversityMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.pilotTone",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.pilotBlock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.rxBlock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.stepSize",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.batteryType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.inGroup",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.moduleHardware",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.antennaPower",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.moduleType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.moduleBand",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.moduleId",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.moduleFirmware",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.pilotSquelchBypass",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.mixMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.modulePanelLock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txStepSize",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.userGroupU",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.userGroupV",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.block",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.monitorLevel",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.monitorMute",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.modulePresent",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.outputType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txModel",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txFirmware",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txGain",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.audioOutputs",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.aesSampleRate",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.aesClock",
       "scope": "device",
       "op": "replace"
     }

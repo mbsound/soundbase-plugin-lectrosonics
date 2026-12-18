@@ -2,8 +2,8 @@
 // Command-line tool for a real Lectrosonics unit.
 //
 //   npm run lectro -- id <ip>[:port]              what answers at that address
-//   npm run lectro -- status <ip>[:port]          everything the plugin reads from a DSQD
-//   npm run lectro -- watch <ip>[:port]           meters and link, live (Ctrl-C to stop)
+//   npm run lectro -- status <ip>[:port]          everything the plugin reads, for any supported model
+//   npm run lectro -- watch <ip>[:port]           DSQD meters and link, live (Ctrl-C to stop)
 //   npm run lectro -- raw <ip>[:port] "<command>" send one command, print the reply
 //   npm run lectro -- page <ip>[:port] <poll>     one poll page, as hex and parsed
 //
@@ -11,8 +11,8 @@
 
 import { LecnetClient } from '../driver/lecnet/client.js';
 import { DsqdDevice } from '../driver/models/dsqd-device.js';
-import * as dsqd from '../driver/models/dsqd.js';
 import { parseAddress } from '../adapter.js';
+import { profileForModel } from '../driver/profiles/index.js';
 
 const args = process.argv.slice(2);
 const trace = args.includes('--trace');
@@ -26,7 +26,7 @@ function usage(code = 1) {
       '  npm run lectro -- status <ip>[:port]',
       '  npm run lectro -- watch <ip>[:port]',
       '  npm run lectro -- raw <ip>[:port] "<command>"',
-      '  npm run lectro -- page <ip>[:port] <pollrx|polltx|pollmf|pollug|polltt>',
+      '  npm run lectro -- page <ip>[:port] <poll name, e.g. pollrx>',
       'add --trace to print the traffic',
       '',
     ].join('\n'),
@@ -72,38 +72,40 @@ async function main() {
 
     case 'page': {
       const poll = rest[0];
-      if (!dsqd.BODY_BYTES[poll]) usage();
+      if (!poll) usage();
       await withClient(async (c) => {
+        const model = await c.query('id');
         const hex = await c.page(poll);
         if (hex == null) {
           process.stdout.write(`${poll}: ERROR (not supported by this unit)\n`);
           return;
         }
-        process.stdout.write(`${poll}: ${hex.length / 2} bytes (layout: ${dsqd.pageBytes(poll)})\n${hex}\n\n`);
-        process.stdout.write(`${JSON.stringify(dsqd.parsePage(poll, hex), null, 2)}\n`);
+        process.stdout.write(`${model} ${poll}: ${hex.length / 2} bytes\n${hex}\n\n`);
+        const dialect = profileForModel(model)?.createDevice(addr).dialect;
+        if (!dialect) return;
+        try {
+          process.stdout.write(`${JSON.stringify(dialect.parsePage(poll, hex, { host: addr.host, state: {}, features: {} }).events, null, 2)}\n`);
+        } catch (err) {
+          process.stdout.write(`(does not parse: ${err.message})\n`);
+        }
       });
       return;
     }
 
     case 'status': {
-      const d = new DsqdDevice(addr);
+      const model = await withClient((c) => c.query('id'));
+      const profile = profileForModel(model);
+      if (!profile) throw new Error(`${addr.host} is a ${model || 'device that did not say what it is'}; this plugin does not drive it yet`);
+      const d = profile.createDevice(addr);
       d.on('pollError', (e) => process.stderr.write(`poll: ${e.message}\n`));
       await d.open();
       showTraffic(d.client);
       d.running = false;
-      const { identity, state, features } = d;
-      process.stdout.write(`${identity.model}  serial ${identity.serial}  firmware ${identity.firmware}  hardware ${identity.hardware}\n`);
-      process.stdout.write(`"${state.mf.description}"  ${state.mf.ip}  ${state.mf.mac}  port ${state.mf.tcpPort}  test tones ${features.testTones ? 'yes' : 'no'}\n\n`);
-      state.rx.forEach((r, i) => {
-        const f = state.fast[i];
-        const t = state.tx[i];
-        process.stdout.write(
-          `ch${i + 1}  ${(r.frequencyKhz / 1000).toFixed(3)} MHz  "${r.name}"  ${dsqd.compatLabel(r.compat)}  ` +
-            `${r.powered ? 'on' : 'OFF'}${r.mute ? ' MUTED' : ''}  level ${r.audioLevel} dB  NR ${dsqd.SMART_NR[r.smartNr] ?? r.smartNr}\n` +
-            `     link ${f.link ? 'yes' : 'no'}  RF ${f.rfDbm.toFixed(1)} dBm  audio ${f.audioDb} dBFS  ` +
-            `battery ${f.batteryPercent}% ${f.batteryVolts.toFixed(2)} V  timer ${f.batteryTimerMin} min  tx "${t.live.name}"\n`,
-        );
+      const state = {};
+      profile.reportAll(d, (key, value) => {
+        state[key] = value;
       });
+      process.stdout.write(`${JSON.stringify({ identity: d.identity, features: d.features, state }, null, 2)}\n`);
       d.close();
       return;
     }

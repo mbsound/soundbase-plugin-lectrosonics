@@ -15,17 +15,23 @@ One plugin covers every Lectrosonics model. The wire is shared; each model is a
 **dialect**: its poll pages, its commands and its value tables.
 
 ```
-soundbase-plugin.json        identity, the products, layouts, config fields, state keys
+soundbase-plugin.json        built from the profiles by scripts/build-manifest.mjs — do not edit by hand
 main.js                      shell bootstrap — never edit
-adapter.js                   the units on the contract: discovery, state, settings, reconnect
+adapter.js                   model-agnostic: discovery, simulators, connect/reconnect, setProperty dispatch
 driver/
   lecnet/client.js           TCP line client: one request in flight, timeouts, resync, loss
   lecnet/reply.js            reply parsing (OK / ERROR / lists / pages), command building
   lecnet/hex.js              HexReader / HexWriter for poll pages
-  models/dsqd.js             DSQD dialect: page layouts, tables, command names
-  models/dsqd-device.js      DsqdDevice: identify, poll rotation, writes with read-back
-  fake/fake-dsqd.js          FakeDsqd: the same wire, no hardware; also the in-app simulator
-__tests__/                   wire layer, dialect layouts, adapter through the real shell
+  lecnet/device.js           LecnetDevice: connect, identify, poll rotation, writes — driven by a dialect
+  models/<model>.js          a model's page layouts, tables and command names
+  models/<model>-device.js   its dialect (ids, pages, rotation) and typed setters
+  fake/fake-server.js        FakeLecnet: the TCP side of every simulated unit
+  fake/fake-<model>.js       a simulated unit: state, pages, commands
+  profiles/common.js         the profile contract and shared helpers
+  profiles/<model>.js        a model on the contract: product, card, state keys, settings
+  profiles/index.js          the list of profiles
+  profiles/manifest.js       the manifest, assembled from the profiles
+__tests__/                   wire layer, each model's layouts and driver, the adapter through the real shell
 scripts/lectro.mjs           the command-line tool for a real unit
 docs/lectrosonics-protocol.md the wire, in full
 ```
@@ -52,7 +58,7 @@ docs/lectrosonics-protocol.md the wire, in full
 - **Clamp, do not reject**, for numbers (frequency to the 25 kHz grid and the
   band, levels to the unit's range). Reject only what is wrong on its face.
 - **Device ids are stable:** `net:<ip>` (or `net:<ip>:<port>` off the default
-  port) for real units, `sim:dsqd` for the simulator. They are stored in projects.
+  port) for real units, `sim:<model>` for the simulators. They are stored in projects.
 - **A product per model.** SoundBase fixes the channel count when a device is
   added. The DSQD product carries the genuine model id `dsqd`.
 - **No provenance in this repository.** Comments, docs, tests and commit
@@ -62,13 +68,11 @@ docs/lectrosonics-protocol.md the wire, in full
 
 ## Adding a model
 
-1. `driver/models/<model>.js`: ids, channel count, page layouts, tables,
-   command names; a `parsePage(poll, hex)` like the DSQD's.
-2. `driver/models/<model>-device.js`: the poll rotation and writes.
-3. `driver/fake/fake-<model>.js`: pages built from state, commands applied.
-4. Tests: a layout test with hand-written bytes, driver vs fake, adapter via shell.
-5. A product in the manifest, `productFor()` in `adapter.js`, and the adapter's
-   state mapping.
+1. `driver/models/<model>.js` and `<model>-device.js`: layouts, tables, the dialect, setters.
+2. `driver/fake/fake-<model>.js`: pages built from state, commands applied.
+3. `driver/profiles/<model>.js`: the product and its card, state keys, settings, `apply`.
+4. Add it to `driver/profiles/index.js`, then `npm run build:manifest`.
+5. `__tests__/<model>.test.js`: layouts from hand-written bytes, driver vs fake, the profile.
 
 ## The adapter contract
 

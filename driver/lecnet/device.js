@@ -30,6 +30,8 @@ import { LecnetError, buildSet } from './reply.js';
 
 const DEFAULT_POLL_GAP_MS = 40;
 const DEFAULT_IDENTITY = Object.freeze(['serial', 'version', 'hversion']);
+/** 'a DSQD', 'an IFBT2', 'an M2T', 'an OctoPack2'. */
+export const withArticle = (name) => `${/^[aeiou]/i.test(name) || /^[FHLMNRSX][A-Z0-9]/.test(name) ? 'an' : 'a'} ${name}`;
 
 export class LecnetDevice extends EventEmitter {
   constructor({ host, port = DEFAULT_PORT, dialect, pollGapMs, client = {} } = {}) {
@@ -66,7 +68,7 @@ export class LecnetDevice extends EventEmitter {
     await this.client.connect();
     const id = (await this.client.query('id')).trim();
     if (!this.dialect.ids.includes(id.toUpperCase())) {
-      throw new LecnetError(`${this.host} is a ${id || 'device that did not say what it is'}, not a ${this.dialect.model}`);
+      throw new LecnetError(`${this.host} is ${id ? withArticle(id) : 'a device that did not say what it is'}, not ${withArticle(this.dialect.model)}`);
     }
     this.identity = { model: id };
     for (const q of this.dialect.identity ?? DEFAULT_IDENTITY) {
@@ -141,6 +143,6 @@ export class LecnetDevice extends EventEmitter {
   }
 
   checkChannel(ch, count) {
-    if (!Number.isInteger(ch) || ch < 1 || ch > count) throw new LecnetError(`channel ${ch} does not exist on a ${this.dialect.model}`);
+    if (!Number.isInteger(ch) || ch < 1 || ch > count) throw new LecnetError(`channel ${ch} does not exist on ${withArticle(this.dialect.model)}`);
   }
 }

@@ -1,0 +1,429 @@
+// The M2T dialect: the page layout pinned byte by byte, the device driver
+// against the simulated unit, and the profile through a stub emit.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { HttpError } from '@soundbase/plugin-shell';
+import * as m2t from '../driver/models/m2t.js';
+import { M2tDevice } from '../driver/models/m2t-device.js';
+import { FakeM2t, defaultState, buildPage } from '../driver/fake/fake-m2t.js';
+import profile from '../driver/profiles/m2t.js';
+import { X } from '../driver/profiles/common.js';
+
+const hexOf = (buf) => Buffer.from(buf).toString('hex').toUpperCase();
+const putStr = (buf, text, at, width) => {
+  buf.fill(0xff, at, at + width);
+  Buffer.from(`${text}\0`, 'latin1').copy(buf, at);
+};
+
+/** A full poll2 page (248 bytes), written by hand at the documented offsets. */
+function handPage({ flagsE = true, masterVolume = true } = {}) {
+  const len = 219 - (masterVolume ? 0 : 2) + (flagsE ? 1 : 0) + 28;
+  const p = Buffer.alloc(len, 0);
+  putStr(p, 'IEM RACK 2', 0, 30);
+  p.writeInt32LE(512_125, 40);
+  p.writeInt32LE(600_000, 44);
+  putStr(p, 'MON A', 48, 15);
+  putStr(p, 'MON B', 63, 15);
+  putStr(p, 'A1', 78, 15);
+  putStr(p, 'A2', 93, 15);
+  putStr(p, 'B1', 108, 15);
+  putStr(p, 'B2', 123, 15);
+  p[138] = 0b0010_1011; // ch A RF on, A1 mute, A1 Dante, A1 clip
+  p[139] = 0b1100_0010; // B2 mute, frame panel lock, DHCP
+  p[140] = 0b0101_0110; // A2 and B1 phase, ch A locked, beltpack has key
+  p[141] = 1; // key policy Standard
+  p.writeInt8(20, 142); // A1 -20 dBFS
+  p.writeInt8(-10, 143); // A2 -50 dBFS
+  p.writeInt8(40, 144); // B1 0 dBFS
+  p.writeInt8(0, 145); // B2 -40 dBFS
+  p[150] = 1;
+  p[153] = 1;
+  p.writeInt8(-5, 154);
+  p.writeInt8(3, 157);
+  p[158] = 2;
+  p[159] = 0;
+  p[160] = 0b0100_0101; // beltpack A locked, A uses tx name, A mono
+  p[161] = 80;
+  p.writeInt8(-25, 164);
+  p.writeInt8(4, 174); // B pre-gain +12 dB
+  p.writeInt8(-1, 175); // A limiter off
+  p.writeInt8(6, 176); // B limiter -18 dBFS
+  p[177] = 255;
+  p[178] = 0;
+  p[179] = 1;
+  p[180] = 0b1001_0000; // ch A compat 1, ch B compat 2
+  let o = 181;
+  if (masterVolume) {
+    p[181] = 70;
+    p[182] = 55;
+    o = 183;
+  }
+  p[o + 2] = 4; // mix mode A Custom
+  p[o + 3] = 5; // mix mode B Swap
+  putStr(p, 'PACK A', o + 6, 15);
+  putStr(p, 'PACK B', o + 21, 15);
+  o += 36;
+  if (flagsE) p[o++] = 0b0010_1001; // A battery alert, A and B LEDs always off
+  p[o] = 3; // backlight
+  Buffer.from([192, 0, 2, 1]).copy(p, o + 3);
+  Buffer.from([255, 255, 255, 0]).copy(p, o + 7);
+  Buffer.from([0x00, 0x00, 0x5e, 0x00, 0x53, 0x99]).copy(p, o + 11);
+  p.writeUInt16LE(4080, o + 17);
+  Buffer.from([192, 0, 2, 77]).copy(p, o + 23);
+  assert.equal(o + 28, len);
+  return p;
+}
+
+test('poll2: the full layout at fixed offsets', () => {
+  const page = handPage();
+  assert.equal(page.length, m2t.pageBytes(), '248 bytes');
+  const { channels, beltpacks, frame } = m2t.parsePage('poll2', hexOf(page), { id: 'M2T', firmware: '4.1.00' });
+  const [A, B] = channels;
+  assert.equal(A.frequencyKhz, 512_125);
+  assert.equal(B.frequencyKhz, 600_000);
+  assert.equal(A.name, 'MON A');
+  assert.equal(A.rfOn, true);
+  assert.equal(B.rfOn, false);
+  assert.equal(A.pllLock, true);
+  assert.equal(B.pllLock, false);
+  assert.equal(A.powerIndex, 2);
+  assert.equal(A.compat, 1);
+  assert.equal(B.compat, 2);
+  assert.deepEqual(A.inputs[0], { name: 'A1', mute: true, type: 1, clip: true, phaseInverted: false, meterDb: -20, peakHoldDb: -40, level: 1, trim: -5 });
+  assert.equal(A.inputs[1].meterDb, -50);
+  assert.equal(A.inputs[1].phaseInverted, true);
+  assert.equal(B.inputs[0].meterDb, 0);
+  assert.equal(B.inputs[0].phaseInverted, true);
+  assert.equal(B.inputs[1].mute, true);
+  assert.equal(B.inputs[1].level, 1);
+  assert.equal(B.inputs[1].trim, 3);
+  assert.equal(beltpacks[0].panelLock, true);
+  assert.equal(beltpacks[0].useTxName, true);
+  assert.equal(beltpacks[0].earpieceMono, true);
+  assert.equal(beltpacks[0].width, 80);
+  assert.equal(beltpacks[1].balance, -25);
+  assert.equal(m2t.preGainDb(beltpacks[1].preGain), 12);
+  assert.equal(m2t.limiterLabel(beltpacks[0].limiter), 'Off');
+  assert.equal(m2t.limiterLabel(beltpacks[1].limiter), '-18 dBFS');
+  assert.equal(beltpacks[1].batteryType, 1);
+  assert.equal(beltpacks[0].masterVolume, 70);
+  assert.equal(beltpacks[1].masterVolume, 55);
+  assert.equal(beltpacks[0].mixMode, 4);
+  assert.equal(beltpacks[1].mixMode, 5);
+  assert.equal(beltpacks[0].name, 'PACK A');
+  assert.equal(beltpacks[1].name, 'PACK B');
+  assert.equal(beltpacks[0].batteryAlert, true);
+  assert.equal(beltpacks[0].ledMode, 2);
+  assert.equal(beltpacks[1].ledMode, 2);
+  assert.equal(frame.description, 'IEM RACK 2');
+  assert.equal(frame.panelLock, true);
+  assert.equal(frame.dhcp, true);
+  assert.equal(frame.rxHasKey, true);
+  assert.equal(frame.keyPolicy, 1);
+  assert.equal(frame.backlight, 3);
+  assert.equal(frame.gateway, '192.0.2.1');
+  assert.equal(frame.netmask, '255.255.255.0');
+  assert.equal(frame.mac, '00:00:5E:00:53:99');
+  assert.equal(frame.tcpPort, 4080);
+  assert.equal(frame.ip, '192.0.2.77');
+  assert.deepEqual(frame.layout, { masterVolume: true, flagsE: true });
+});
+
+test('poll: no flags E byte, the network tail one byte earlier', () => {
+  const page = handPage({ flagsE: false });
+  assert.equal(page.length, 247);
+  const { beltpacks, frame } = m2t.parsePage('poll', hexOf(page), { id: 'M2T', firmware: '4.1.00' });
+  assert.equal(frame.ip, '192.0.2.77');
+  assert.equal(frame.backlight, 3);
+  assert.equal(beltpacks[0].batteryAlert, null);
+  assert.equal(frame.layout.flagsE, false);
+});
+
+test('firmware before 2.0.01 has no master-volume bytes; before 4.0.00 no compat or key policy', () => {
+  const page = handPage({ flagsE: false, masterVolume: false });
+  assert.equal(page.length, 245);
+  const { channels, beltpacks, frame } = m2t.parsePage('poll', hexOf(page), { id: 'M2T', firmware: '1.9.00' });
+  assert.equal(beltpacks[0].masterVolume, null);
+  assert.equal(beltpacks[0].mixMode, 4);
+  assert.equal(beltpacks[1].name, 'PACK B');
+  assert.equal(frame.ip, '192.0.2.77');
+  assert.equal(channels[0].compat, 0, 'compat bits ignored before 4.0.00');
+  assert.equal(frame.keyPolicy, null);
+  assert.equal(frame.rxHasKey, null);
+});
+
+test('M2T-X: key policy always read; flags D, master volume and upper beltpack bits ignored', () => {
+  const { channels, beltpacks, frame } = m2t.parsePage('poll2', hexOf(handPage()), { id: 'M2T-X/E01', firmware: '3.0.00' });
+  assert.equal(channels[0].compat, null);
+  assert.equal(beltpacks[0].volumeLock, null);
+  assert.equal(beltpacks[0].masterVolume, null);
+  assert.equal(beltpacks[0].earpieceMono, null);
+  assert.equal(beltpacks[0].mixMode, 4, 'later bytes keep their offsets');
+  assert.equal(frame.keyPolicy, 1);
+  assert.equal(frame.ip, '192.0.2.77');
+});
+
+test('a page shorter than its layout is refused', () => {
+  assert.throws(() => m2t.parsePage('poll', hexOf(handPage().subarray(0, 240))), /too short/);
+});
+
+test('every simulated page has the length the layout says', () => {
+  const s = defaultState();
+  assert.equal(buildPage('poll2', s).length / 2, m2t.pageBytes({ flagsE: true }));
+  assert.equal(buildPage('poll', s).length / 2, m2t.pageBytes({ flagsE: false }));
+  s.version = '1.5.00';
+  assert.equal(buildPage('poll', s).length / 2, m2t.pageBytes({ masterVolume: false, flagsE: false }));
+});
+
+test('variants: tuning limits, power tables, blocks', () => {
+  assert.deepEqual({ ...m2t.tuningOf('M2T', 'A1B1') }, { block: 'A1B1', minKhz: 470_100, maxKhz: 607_975, stepKhz: 25 });
+  assert.equal(m2t.tuningOf('M2T/E01', '').maxKhz, 614_375);
+  assert.equal(m2t.tuningOf('M2T/E02', 'A1B1').minKhz, 470_150);
+  assert.equal(m2t.tuningOf('M2T/E02', 'A1B1').maxKhz, 614_325);
+  assert.deepEqual({ ...m2t.tuningOf('M2T-X/E06', 'B1C1') }, { block: 'A2B1', minKhz: 520_000, maxKhz: 614_375, stepKhz: 25 });
+  assert.deepEqual({ ...m2t.tuningOf('M2T/E01', 'B1C1') }, { block: 'B1C1', minKhz: 537_600, maxKhz: 691_175, stepKhz: 25 });
+  assert.deepEqual(m2t.powerLevelsOf('M2T/E06'), ['10 mW', '50 mW', '100 mW']);
+  assert.deepEqual(m2t.powerLevelsOf('M2T-X'), ['10 mW', '25 mW', '50 mW']);
+  assert.equal(m2t.compareVersions('2.2.10', '2.2.9'), 1);
+  assert.equal(m2t.compareVersions('4.0.00', '4.0'), 0);
+  assert.equal(m2t.featuresOf('M2T-X', '3.2.04').bandQuery, false);
+  assert.equal(m2t.featuresOf('M2T', '2.2.10').bandQuery, true);
+});
+
+// --- the driver against the simulated unit ----------------------------------
+
+async function withUnit(fn, state) {
+  const fake = new FakeM2t(state);
+  const port = await fake.start();
+  const d = new M2tDevice({ host: '127.0.0.1', port, pollGapMs: 5, client: { timeoutMs: 10_000 } });
+  try {
+    await fn(d, fake);
+  } finally {
+    d.close();
+    await fake.stop();
+  }
+}
+
+test('open() identifies the unit, asks its band and reads the page', () =>
+  withUnit(async (d, fake) => {
+    const identity = await d.open();
+    assert.deepEqual(identity, { model: 'M2T', serial: '0000021', firmware: '4.1.02', hardware: 'M2T-2' });
+    assert.ok(fake.log.includes('band ?'));
+    assert.equal(d.features.band, 'A1B1');
+    assert.equal(d.features.poll2, true);
+    assert.equal(d.state.channels[0].name, 'DRUMS MIX');
+    assert.equal(d.state.frame.description, 'IEM RACK 1');
+    assert.equal(d.state.beltpacks[0].batteryAlert, true);
+  }));
+
+test('a unit that refuses poll2 is polled with poll from then on', () => {
+  const s = defaultState();
+  s.poll2 = false;
+  return withUnit(async (d, fake) => {
+    await d.open();
+    assert.equal(d.features.poll2, false);
+    assert.equal(d.state.frame.ip, '192.0.2.41');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(fake.log.filter((l) => l === 'poll2? $').length, 1, 'poll2 asked once');
+    assert.ok(fake.log.filter((l) => l === 'poll? $').length > 1);
+  }, s);
+});
+
+test('an M2T-X/E06 on old firmware: no band query, A2B1 tuning, its own power table', () => {
+  const s = defaultState();
+  s.id = 'M2T-X/E06';
+  s.version = '3.1.00';
+  s.channels.forEach((c) => (c.frequencyKhz = 560_000));
+  return withUnit(async (d, fake) => {
+    await d.open();
+    assert.ok(!fake.log.includes('band ?'));
+    assert.equal(d.tuning.minKhz, 520_000);
+    assert.deepEqual([...d.powerLevels], ['10 mW', '50 mW', '100 mW']);
+    assert.equal(d.state.channels[0].compat, null);
+    await assert.rejects(d.setChannel(1, 'compat', 1), /does not report its compatibility mode/);
+  }, s);
+});
+
+test('a unit that is not an M2T is refused by name', async () => {
+  const s = defaultState();
+  s.id = 'DSQD';
+  await withUnit(async (d) => {
+    await assert.rejects(d.open(), /is a DSQD, not an M2T/);
+  }, s);
+});
+
+test('a per-channel write is read back from a fresh page', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const ev = await d.setChannel(2, 'frequencyKhz', 600_000);
+    assert.equal(ev.channels[1].frequencyKhz, 600_000);
+    assert.equal(fake.state.channels[1].frequencyKhz, 600_000);
+    assert.ok(fake.log.includes('txrffreq(2)=600000'));
+  }));
+
+test('a per-input write uses (ch,in); input names take a space after the comma', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const ev = await d.setInput(2, 1, 'trim', -3);
+    assert.ok(fake.log.includes('txaftrim(2,1)=-3'));
+    assert.equal(ev.channels[1].inputs[0].trim, -3);
+    const named = await d.setInput(1, 2, 'name', 'CLICK');
+    assert.ok(fake.log.includes('txafname(1, 2)="CLICK"'));
+    assert.equal(named.channels[0].inputs[1].name, 'CLICK');
+  }));
+
+test('the channel mute sends all four inputs, the other channel at its current values', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[1].inputs[1].mute = true;
+    await d.poll('poll2');
+    const ev = await d.setChannelMute(1, true);
+    assert.ok(fake.log.includes('txafmute(*,*)={1,1,0,1}'));
+    assert.deepEqual(ev.channels.flatMap((c) => c.inputs.map((i) => i.mute)), [true, true, false, true]);
+  }));
+
+test('a refused write is an error, and the unit keeps its value', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    await assert.rejects(d.setChannel(1, 'frequencyKhz', 700_000), /refused/);
+    assert.equal(fake.state.channels[0].frequencyKhz, 518_500);
+    await assert.rejects(d.setChannel(1, 'powerIndex', 3), /refused/);
+  }));
+
+test('a name with a quote never reaches the unit', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const before = fake.log.length;
+    await assert.rejects(d.setChannel(1, 'name', 'SAY "HI"'), /cannot contain/);
+    await assert.rejects(d.setInput(1, 1, 'name', 'BACK\\SLASH'), /cannot contain/);
+    await assert.rejects(d.setDescription('A "RACK"'), /cannot contain/);
+    assert.equal(fake.log.length, before);
+  }));
+
+test('polling keeps the picture current and announces a lost connection', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[0].inputs[0].clip = true;
+    fake.state.channels[1].rfOn = false;
+    await new Promise((resolve) => d.on('channels', (c) => c[0].inputs[0].clip && !c[1].rfOn && resolve()));
+    const lost = new Promise((resolve) => d.once('lost', resolve));
+    fake.dropClients();
+    assert.match((await lost).message, /closed the connection/);
+  }));
+
+// --- the profile through a stub emit ------------------------------------------
+
+function stubEmit() {
+  const seen = new Map();
+  const emit = (key, value) => seen.set(key, value);
+  return { emit, seen };
+}
+
+const VALID = {
+  deviceName: 'MON WORLD',
+  channelName: 'SIDE FILL',
+  frequency: 555.5074,
+  mute: true,
+  rfEnabled: false,
+  rfPower: '10 mW',
+  mode: 'DCHX',
+  input1Name: 'PLAYBACK',
+  input2Name: 'TALK',
+  input1Mute: true,
+  input2Mute: true,
+  input1Type: 'Dante',
+  input2Type: 'Dante',
+  input1Level: '-10 dBV',
+  input2Level: '-10 dBV',
+  input1Trim: 9,
+  input2Trim: -2,
+  input1Phase: 'Inverted',
+  input2Phase: 'Inverted',
+};
+
+/** What each property reports after it is applied to channel 2. */
+const EXPECT = {
+  deviceName: ['deviceName', 'MON WORLD'],
+  channelName: ['channelName', 'SIDE FILL'],
+  frequency: ['frequency', 555.5],
+  mute: ['mute', true],
+  rfEnabled: [X('rfEnabled'), false],
+  rfPower: [X('rfPower'), '10 mW'],
+  mode: [X('mode'), 'DCHX'],
+  input1Name: [X('input1Name'), 'PLAYBACK'],
+  input2Name: [X('input2Name'), 'TALK'],
+  input1Mute: [X('input1Mute'), true],
+  input2Mute: [X('input2Mute'), true],
+  input1Type: [X('input1Type'), 'Dante'],
+  input2Type: [X('input2Type'), 'Dante'],
+  input1Level: [X('input1Level'), '-10 dBV'],
+  input2Level: [X('input2Level'), '-10 dBV'],
+  input1Trim: [X('input1Trim'), 5],
+  input2Trim: [X('input2Trim'), -2],
+  input1Phase: [X('input1Phase'), 'Inverted'],
+  input2Phase: [X('input2Phase'), 'Inverted'],
+};
+
+test('every property binds a declared state key, and the layout binds only declared keys', () => {
+  const declared = new Set(profile.manifest.stateKeys.map((k) => (typeof k === 'string' ? k : k.key)));
+  for (const p of profile.properties()) assert.ok(declared.has(p.stateBinding.key), `${p.id} -> ${p.stateBinding.key}`);
+  const { layout } = profile.manifest.product;
+  for (const n of [...layout.channel, ...layout.device]) {
+    const root = n.bind.startsWith('x.') ? n.bind : n.bind.split('.')[0];
+    if (root === 'connection') continue;
+    assert.ok(declared.has(root), n.bind);
+  }
+  assert.deepEqual(Object.keys(VALID).sort(), profile.properties().map((p) => p.id).sort(), 'every property is exercised');
+});
+
+test('every property applies against the unit and reports the read-back', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const props = profile.properties(d);
+    assert.equal(props.find((p) => p.id === 'frequency').value.max, 607.975);
+    for (const p of props) {
+      const { emit, seen } = stubEmit();
+      const command = { propertyId: p.id, value: VALID[p.id], ...(p.scope === 'channel' ? { channelIndex: 2 } : {}) };
+      await profile.apply(d, command, emit);
+      const [key, want] = EXPECT[p.id];
+      const got = seen.get(key);
+      assert.deepEqual(p.scope === 'channel' ? got?.channels?.[2] : got, want, p.id);
+    }
+    assert.equal(fake.state.channels[1].frequencyKhz, 555_500);
+    assert.equal(fake.state.channels[1].inputs[0].trim, 5, 'trim clamped to +5');
+  }));
+
+test('reportAll gives the whole card', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const { emit, seen } = stubEmit();
+    profile.reportAll(d, emit);
+    assert.equal(seen.get(X('rfBand')), 'A1B1');
+    assert.equal(seen.get('deviceName'), 'IEM RACK 1');
+    assert.equal(seen.get(X('ipAddress')), '192.0.2.41');
+    assert.equal(seen.get(X('keyPolicy')), 'Universal');
+    assert.deepEqual(seen.get('frequency').channels, { 1: 518.5, 2: 530.25 });
+    const m = seen.get('meters').channels[1];
+    assert.equal(m.af, -20);
+    assert.equal(m.txOn, true);
+    assert.equal(seen.get(X('beltpackLimiter')).channels[1], '-9 dBFS');
+  }));
+
+test('bad values are a 400', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const bad = [
+      { propertyId: 'rfPower', channelIndex: 1, value: '1 W' },
+      { propertyId: 'mute', channelIndex: 1, value: 'yes' },
+      { propertyId: 'frequency', channelIndex: 3, value: 520 },
+      { propertyId: 'frequency', channelIndex: 1, value: 'high' },
+      { propertyId: 'input1Trim', channelIndex: 1, value: null },
+      { propertyId: 'input2Level', channelIndex: 1, value: '+20 dBu' },
+      { propertyId: 'channelName', channelIndex: 1, value: 42 },
+      { propertyId: 'nonsense', channelIndex: 1, value: 1 },
+    ];
+    for (const command of bad) {
+      await assert.rejects(profile.apply(d, command, () => {}), (err) => err instanceof HttpError && err.status === 400, JSON.stringify(command));
+    }
+  }));

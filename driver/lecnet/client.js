@@ -83,7 +83,9 @@ export class LecnetClient extends EventEmitter {
 
   onLine(line) {
     const req = this.inFlight;
-    if (!req || Date.now() < this.quietUntil || req.writtenAt == null) {
+    // Only a line that arrives after its request went out answers it. The quiet
+    // gap delays sending; it must not also drop the reply to a request it let through.
+    if (!req || req.writtenAt == null) {
       this.traffic?.('drop', line);
       return; // nothing asked for it: a late answer to a request that already timed out
     }

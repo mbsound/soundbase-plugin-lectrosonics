@@ -1,6 +1,6 @@
 {
   "name": "soundbase-plugin-lectrosonics",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "SoundBase plugin: Lectrosonics wireless (DSQD, with M2T, IFBT2, OctoPack2, Venue 2 and DR to follow).",
   "author": {
     "name": "Matt Bell",

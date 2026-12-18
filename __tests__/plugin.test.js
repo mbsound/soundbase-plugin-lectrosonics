@@ -104,10 +104,12 @@ test('the manifest is exactly what the model profiles build', async () => {
 test('every product the adapter can announce is declared in the manifest', () => {
   const declared = manifest.products.map((p) => p.deviceTypeId);
   assert.ok(declared.includes(PRODUCT_DSQD));
+  for (const profile of PROFILES) assert.ok(declared.includes(profile.product), `${profile.key} is declared`);
   assert.ok(PRODUCT_DSQD.startsWith(`plugin:${manifest.id}/`));
   assert.equal(productFor('DSQD'), PRODUCT_DSQD);
   assert.equal(productFor('dsqd/aes3'), PRODUCT_DSQD);
-  assert.equal(productFor('M2T'), null, 'models without a dialect yet are not offered');
+  assert.equal(productFor('M2T-X/E06'), 'plugin:lectrosonics/m2t');
+  assert.equal(productFor('ZZZ'), null, 'models without a dialect are not offered');
 });
 
 test('the DSQD product is the genuine DSQD: four channels, the receiver tile', () => {
@@ -220,4 +222,35 @@ test('removing the device closes its connection', async () => {
   const removed = await request('DELETE', DEVICE_PATH);
   assert.ok(removed.status < 300);
   await waitFor(() => getSimulator().sockets.size < before, 4000, 'the socket to close');
+});
+
+test('every model: its simulator comes up through the shell, reports, takes a name, and goes away', async () => {
+  for (const profile of PROFILES) {
+    if (profile.key === 'dsqd') continue; // covered in full above
+    const id = `sim:${profile.key}`;
+    const path = `/devices/${encodeURIComponent(id)}`;
+    const stream = await openEvents();
+    const mine = (key) =>
+      stream.records
+        .filter((r) => r.event === SSE_EVENTS.DEVICE_STATE && r.data.deviceId === id)
+        .flatMap((r) => r.data.patches)
+        .filter((p) => p.key === key)
+        .at(-1)?.value;
+    try {
+      const added = await request('POST', '/devices', { id, product: profile.product, config: {} });
+      assert.ok(added.status < 300, `${profile.key}: ${JSON.stringify(added.body)}`);
+      await waitFor(() => mine('connection')?.connected === true, 8000, `${profile.key} online`);
+      await waitFor(() => mine('meters'), 4000, `${profile.key} meters`);
+      const freq = await waitFor(() => mine('frequency'), 4000, `${profile.key} frequency`);
+      const ch = Number(Object.keys(freq.channels)[0]);
+      assert.ok(freq.channels[ch] > 100, `${profile.key}: frequency in MHz`);
+      const res = await request('POST', `${path}/commands`, { requestId: `n-${profile.key}`, propertyId: 'channelName', channelIndex: ch, value: 'NEW' });
+      assert.equal(res.status, 202, `${profile.key}: ${JSON.stringify(res.body)}`);
+      await waitFor(() => mine('channelName')?.channels?.[ch] === 'NEW', 4000, `${profile.key} name read back`);
+      const removed = await request('DELETE', path);
+      assert.ok(removed.status < 300);
+    } finally {
+      stream.close();
+    }
+  }
 });

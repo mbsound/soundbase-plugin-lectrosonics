@@ -1,0 +1,455 @@
+// The OctoPack2 dialect: page layouts pinned byte by byte, the device driver
+// against the simulated unit, and the profile through a stub emit.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { HttpError } from '@soundbase/plugin-shell';
+import * as op from '../driver/models/octopack2.js';
+import { OctoPack2Device } from '../driver/models/octopack2-device.js';
+import { FakeOctoPack2, defaultState, buildPage } from '../driver/fake/fake-octopack2.js';
+import profile from '../driver/profiles/octopack2.js';
+
+const hexOf = (bytes) => Buffer.from(bytes).toString('hex').toUpperCase();
+const keyOf = (k) => (typeof k === 'string' ? k : k.key);
+
+/** One channel's 10-byte fast record, written out at the documented offsets. */
+function fastChannel({ flags = 0, rssi = 0, audio = 0, timer = 0, volts = 0, pct = 0 } = {}) {
+  const b = Buffer.alloc(op.FAST_CH_BYTES);
+  b.writeUInt16LE(flags, 0);
+  b.writeInt16LE(rssi, 2);
+  b.writeInt16LE(audio, 4);
+  b.writeInt16LE(timer, 6);
+  b[8] = volts;
+  b[9] = pct;
+  return b;
+}
+
+/** The 88-byte fast block: eight records, then four module counters. */
+function fastBlock(records = [], counters = [0, 0, 0, 0]) {
+  const chans = Array.from({ length: 8 }, (_, i) => records[i] ?? fastChannel());
+  const c = Buffer.alloc(8);
+  counters.forEach((v, m) => c.writeInt16LE(v, m * 2));
+  return Buffer.concat([...chans, c]);
+}
+
+/** A string field: text, 0x00, 0xFF fill. */
+function strField(text, width) {
+  const b = Buffer.alloc(width, 0xff);
+  Buffer.from(text, 'latin1').copy(b);
+  if (text.length < width) b[text.length] = 0;
+  return b;
+}
+
+test('the fast block: 10 bytes per channel, then four module counters', () => {
+  // bits: diversity 2, PLL, link, pilot tone, phase, present, powered, scanning, warn=5, talkback
+  const flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0040 | 0x0080 | 0x0100 | 0x0200 | (5 << 11) | 0x8000;
+  const ch3 = fastChannel({ flags, rssi: 255, audio: 18_426, timer: 125, volts: 150, pct: 63 });
+  const hex = hexOf(fastBlock([fastChannel(), fastChannel(), ch3], [3, -1, 0, 7]));
+  assert.equal(hex.length / 2, op.FAST_BYTES);
+  const { fast, groupCounters, body } = op.parsePage('pollrx', hex);
+  assert.equal(body, null);
+  assert.deepEqual(groupCounters, [3, -1, 0, 7]);
+  const f = fast[2];
+  assert.equal(f.diversity, 2);
+  assert.equal(f.pllLock, true);
+  assert.equal(f.link, true);
+  assert.equal(f.pilotTone, true);
+  assert.equal(f.pilotBypass, false, 'bit 5');
+  assert.equal(f.phaseInverted, true, 'bit 6');
+  assert.equal(f.present, true, 'bit 7');
+  assert.equal(f.powered, true, 'bit 8');
+  assert.equal(f.scanning, true, 'bit 9');
+  assert.equal(f.detecting, false, 'bit 10');
+  assert.equal(f.battLow, true, 'bit 11');
+  assert.equal(f.battCritical, false, 'bit 12');
+  assert.equal(f.battWorst, true, 'bit 13');
+  assert.equal(f.talkbackActive, true, 'bit 15');
+  assert.equal(f.rssiRaw, 255);
+  assert.equal(f.rssiPercent, 100);
+  assert.equal(f.rfDbm, op.RSSI_DBM.ceiling);
+  assert.equal(f.audioDb, 0, 'the reference level is 0 dB');
+  assert.equal(f.batteryTimerMin, 125);
+  assert.equal(f.batteryVolts, 1.5, '150 x 10 mV');
+  assert.equal(f.batteryPercent, 63);
+  assert.equal(fast[0].present, false);
+  assert.equal(fast[0].diversity, 1);
+});
+
+test('audio scaling: floor, log span, and the clip zone', () => {
+  assert.equal(op.audioDb(0), -40);
+  assert.equal(op.audioDb(-5), -40);
+  assert.equal(op.audioDb(1843), -20);
+  assert.equal(op.audioDb(20_000), 1);
+  assert.equal(op.audioDb(30_000), 5);
+});
+
+test('pollrx: 48 bytes per channel after the fast block, frequency as a step index', () => {
+  const rx = Buffer.alloc(op.RX_BYTES * 8, 0);
+  const o = op.RX_BYTES * 2; // channel 3 (module 2, sub-channel 1)
+  rx.writeInt16LE(240, o + 0);
+  rx.writeInt8(-12, o + 2);
+  rx[o + 3] = 1; // diversity ratio
+  rx[o + 4] = 2; // SmartNR full
+  rx[o + 5] = 5; // group U
+  strField('LEAD VOX', 17).copy(rx, o + 6);
+  strField('SRC-B1', 9).copy(rx, o + 23);
+  strField('B1', 4).copy(rx, o + 32);
+  rx[o + 36] = 9;
+  rx[o + 37] = 0b1100_0101; // locked, backlight 2, talkback available, talkback enabled
+  rx.writeInt16LE(100, o + 38); // 537.600 + 100 x 25 kHz
+  rx.writeInt16LE(104, o + 40);
+  rx.writeInt16LE(22, o + 42);
+  rx.writeInt16LE(21, o + 44);
+  rx[o + 46] = 3;
+  rx[o + 47] = 6;
+  // channel 4 (sub-channel 2): its diversity byte is not the module's
+  const p = op.RX_BYTES * 3;
+  rx[p + 3] = 1;
+  rx[p + 37] = 0x80;
+  strField('B1', 4).copy(rx, p + 32);
+  rx.writeInt16LE(9999, p + 38); // past the band: clamped
+  const page = hexOf(Buffer.concat([fastBlock(), rx]));
+  assert.equal(page.length / 2, op.pageBytes('pollrx'));
+  const { body } = op.parsePage('pollrx', page);
+  assert.deepEqual(body[2], {
+    batteryAlertMin: 240,
+    audioLevel: -12,
+    diversityMode: 1,
+    smartNr: 2,
+    groupTuning: 5,
+    name: 'LEAD VOX',
+    moduleId: 'SRC-B1',
+    block: 'B1',
+    compat: 9,
+    panelLock: true,
+    backlight: 2,
+    talkbackAvailable: true,
+    talkbackEnable: true,
+    chanIndex: 100,
+    chanStored: 104,
+    frequencyKhz: 540_100,
+    frequencyStoredKhz: 540_200,
+    pilotBlock: 22,
+    pilotBlockStored: 21,
+    mixMode: 3,
+    mixTrim: 6,
+  });
+  assert.equal(body[3].diversityMode, null);
+  assert.equal(body[3].talkbackEnable, false, 'talkback enable is read on the first sub-channel only');
+  assert.equal(body[3].frequencyKhz, 537_600 + (76_800 / 25 - 1) * 25);
+  assert.equal(body[0].block, '');
+  assert.equal(body[0].frequencyKhz, null, 'an empty slot has no frequency');
+});
+
+test('polltx: 12 bytes per channel; pollfd: 75 bytes', () => {
+  const tx = Buffer.alloc(op.TX_BYTES * 8, 0);
+  tx[0] = 0x08;
+  tx[2] = 5;
+  strField('606', 4).copy(tx, 3);
+  tx[op.TX_BYTES] = 0xf7;
+  const txPage = hexOf(Buffer.concat([fastBlock(), tx]));
+  assert.equal(txPage.length / 2, op.pageBytes('polltx'));
+  const { body: t } = op.parsePage('polltx', txPage);
+  assert.deepEqual(t[0], { stepKhz: 25, batteryType: 5, block: '606' });
+  assert.equal(t[1].stepKhz, 100);
+
+  const fd = Buffer.alloc(op.FD_BYTES, 0);
+  fd[0] = 0x02;
+  strField('RACK 2', 33).copy(fd, 2);
+  Buffer.from([192, 0, 2, 61]).copy(fd, 36);
+  Buffer.from([255, 255, 255, 0]).copy(fd, 40);
+  Buffer.from([192, 0, 2, 1]).copy(fd, 44);
+  fd.writeUInt16LE(4080, 48);
+  Buffer.from([0x00, 0x00, 0x5e, 0x00, 0x53, 0x10]).copy(fd, 50);
+  strField('1.4.0', 9).copy(fd, 56);
+  strField('OP2-1', 9).copy(fd, 65);
+  const fdPage = hexOf(Buffer.concat([fastBlock(), fd]));
+  assert.equal(fdPage.length / 2, op.pageBytes('pollfd'));
+  assert.deepEqual(op.parsePage('pollfd', fdPage).body, {
+    dhcp: true,
+    description: 'RACK 2',
+    ip: '192.0.2.61',
+    netmask: '255.255.255.0',
+    gateway: '192.0.2.1',
+    tcpPort: 4080,
+    mac: '00:00:5E:00:53:10',
+    firmware: '1.4.0',
+    hardware: 'OP2-1',
+  });
+});
+
+test('pollug(m): a count and little-endian indexes for U, then V', () => {
+  const ug = Buffer.from([2, 0x10, 0x00, 0x23, 0x01, 1, 0x00, 0x04]);
+  const page = hexOf(Buffer.concat([fastBlock(), ug]));
+  assert.equal(page.length / 2, op.ugPageBytes(2, 1));
+  assert.deepEqual(op.parsePage('pollug(3)', page).body, { U: [0x0010, 0x0123], V: [0x0400], module: 3 });
+  // A1 counts its "470" block first, then continues from 486.400 MHz
+  assert.equal(op.groupIndexToKhz(0x10, 'A1'), 470_500);
+  assert.equal(op.groupIndexToKhz(1024, 'A1'), 486_400);
+  assert.equal(op.groupIndexToKhz(4, '19'), 486_500);
+});
+
+test('bands, step indexes and pilot blocks', () => {
+  assert.equal(op.moduleType('C1'), 'SRc');
+  assert.equal(op.moduleType('470'), 'SRb');
+  assert.equal(op.moduleType(''), '');
+  assert.deepEqual(op.blockRange('21'), { startKhz: 537_600, widthKhz: 25_600, wide: false });
+  assert.equal(op.khzToIndex(470_125, 'A1'), 1);
+  assert.equal(op.khzToIndex(470_110, 'A1'), null);
+  assert.equal(op.khzToIndex(700_000, 'A1'), null);
+  assert.deepEqual(op.pilotBlocksFor(490_000), [470, 19]);
+  assert.equal(op.pilotBlockFor(490_000, 19), 19, 'an ambiguous frequency keeps the current block');
+  assert.equal(op.pilotBlockFor(490_000, 22), 470);
+  assert.equal(op.pilotBlockFor(610_000, 0), 23);
+  assert.equal(op.requiredPilotBlock({ block: 'B1', pilotBlock: 21 }, { block: '606' }, 610_000), 606);
+  assert.equal(op.requiredPilotBlock({ block: '25', pilotBlock: 0 }, { block: '25' }, 640_000), 25);
+  assert.equal(op.tuningStepKhz('19', 1, 100), 25);
+  assert.equal(op.tuningStepKhz('19', 0, 25), 100);
+  assert.equal(op.tuningStepKhz('A1', 0, 25), 25);
+  assert.deepEqual(op.tuningWindow('A1', 100), { minKhz: 470_100, maxKhz: 537_500, stepKhz: 100 });
+  assert.equal(op.compatCodeFor('Talkback', '19', 5), 8);
+  assert.equal(op.compatCodeFor('Talkback', '19', 6), null, 'talkback is the first sub-channel only');
+  assert.equal(op.compatCodeFor('European Hybrid', '19', 5), null);
+  assert.equal(op.compatCodeFor('300 Series', 'A1', 2), 8);
+});
+
+test('every simulated page has the length the layout says', () => {
+  const s = defaultState();
+  for (const poll of ['pollrx', 'polltx', 'pollfd']) assert.equal(buildPage(poll, s).length / 2, op.pageBytes(poll), poll);
+  for (let m = 1; m <= 4; m++) {
+    const g = s.modules[m - 1].groups;
+    assert.equal(buildPage(`pollug(${m})`, s).length / 2, op.ugPageBytes(g.U.length, g.V.length), `pollug(${m})`);
+  }
+});
+
+// --- the driver against the simulated unit ----------------------------------
+
+async function withUnit(fn, state) {
+  const fake = new FakeOctoPack2(state);
+  const port = await fake.start();
+  const d = new OctoPack2Device({ host: '127.0.0.1', port, pollGapMs: 5, client: { timeoutMs: 10_000 } });
+  try {
+    await fn(d, fake);
+  } finally {
+    d.close();
+    await fake.stop();
+  }
+}
+
+test('open() identifies the unit and reads everything once', () =>
+  withUnit(async (d, fake) => {
+    const identity = await d.open();
+    assert.deepEqual(identity, { model: 'OCTOPACK2', serial: '0000042', firmware: '1.4.0', hardware: 'OCTOPACK2-1' });
+    assert.equal(d.state.rx.length, 8);
+    assert.equal(d.state.rx[0].name, 'LEAD VOX');
+    assert.equal(d.state.rx[0].frequencyKhz, 512_100);
+    assert.equal(d.state.rx[4].block, '19');
+    assert.equal(d.state.fast[6].present, false);
+    assert.equal(d.state.fd.description, 'OCTOPACK RACK');
+    assert.deepEqual(d.state.ug[0].U, [80, 1200]);
+    assert.deepEqual(d.state.aux, ['1.12', '1.12', '2.03', '']);
+    for (let m = 1; m <= 4; m++) assert.ok(fake.log.includes(`pollug(${m})? $`));
+  }));
+
+test('a unit that is not an OctoPack2 is refused by name', async () => {
+  const s = defaultState();
+  s.id = 'DSQD';
+  await withUnit(async (d) => {
+    await assert.rejects(d.open(), /is a DSQD, not an? OctoPack2/);
+  }, s);
+});
+
+test('a frequency is written as (module,sub) with its step index, and read back', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const rx = await d.setFrequency(4, 572_000);
+    assert.ok(fake.log.includes(`rxchan(2,2)=${(572_000 - 537_600) / 25}`));
+    assert.equal(rx[3].frequencyKhz, 572_000);
+    assert.equal(fake.state.channels[3].rx.chanIndex, (572_000 - 537_600) / 25);
+  }));
+
+test('a frequency in another pilot block updates the pilot blocks first, with every channel', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const before = d.state.rx.map((r) => r.pilotBlock);
+    await d.setFrequency(1, 480_000);
+    const expected = [...before];
+    expected[0] = 470;
+    const line = `rxpilotblk(*)={${expected.join(',')}}`;
+    const at = fake.log.indexOf(line);
+    assert.ok(at >= 0, line);
+    assert.ok(fake.log.indexOf(`rxchan(1,1)=${(480_000 - 470_100) / 25}`) > at, 'the pilot block goes first');
+    assert.equal(d.state.rx[0].pilotBlock, 470);
+  }));
+
+test('a vector setting sends all eight channels, the others at their current values', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[0].rx.audioLevel = 3;
+    await d.poll('pollrx');
+    const rx = await d.setVector(5, 'audioLevel', -20);
+    assert.ok(fake.log.includes('rxalevel(*,*)={3,-10,-10,-10,-20,-10,0,0}'));
+    assert.deepEqual(rx.map((r) => r.audioLevel), [3, -10, -10, -10, -20, -10, 0, 0]);
+    await d.setVector(2, 'phase', 1);
+    assert.ok(fake.log.includes('rxphase(*,*)={0,1,0,0,0,0,0,0}'));
+    assert.equal(d.state.fast[1].phaseInverted, true);
+  }));
+
+test('module power is written per module and both channels follow', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    await d.setPowered(6, false);
+    assert.ok(fake.log.includes('rxpwr(3)=0'));
+    assert.equal(d.state.fast[4].powered, false);
+    assert.equal(d.state.fast[5].powered, false);
+    assert.equal(d.state.fast[3].powered, true);
+  }));
+
+test('a refused write is an error, and the unit keeps its value', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    await assert.rejects(d.setVector(1, 'audioLevel', 20), /refused "rxalevel\(\*,\*\)=/);
+    assert.equal(fake.state.channels[0].rx.audioLevel, -10);
+    await assert.rejects(d.setVector(1, 'compat', 42), /refused/);
+  }));
+
+test('an empty slot cannot be set', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const before = fake.log.length;
+    await assert.rejects(d.setFrequency(7, 600_000), /no receiver module/);
+    await assert.rejects(d.setName(8, 'X'), /no receiver module/);
+    assert.equal(fake.log.filter((l, i) => i >= before && !/^poll/.test(l)).length, 0);
+  }));
+
+test('a name with a quote never reaches the unit', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const before = fake.log.length;
+    await assert.rejects(d.setName(1, 'SAY "HI"'), /cannot contain/);
+    await assert.rejects(d.setDescription('A\\B'), /cannot contain/);
+    assert.ok(fake.log.slice(before).every((l) => !l.startsWith('rxname') && !l.startsWith('desc')));
+    const rx = await d.setName(1, 'NEW NAME');
+    assert.ok(fake.log.includes('rxname(1)="NEW NAME"'));
+    assert.equal(rx[0].name, 'NEW NAME');
+  }));
+
+test('polling keeps the picture current and announces a lost connection', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[2].rx.name = 'CHANGED';
+    await new Promise((resolve) => d.on('rx', (rx) => rx[2].name === 'CHANGED' && resolve()));
+    const lost = new Promise((resolve) => d.once('lost', resolve));
+    fake.dropClients();
+    assert.match((await lost).message, /closed the connection/);
+  }));
+
+test("a module's user-group change is fetched with pollug(m)", () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.modules[1].groups.V = [64];
+    fake.state.modules[1].groupCounter += 1;
+    await new Promise((resolve) => d.on('ug', (ug) => ug[1].V[0] === 64 && resolve()));
+    assert.ok(fake.log.lastIndexOf('pollug(2)? $') > fake.log.lastIndexOf('pollug(4)? $'));
+  }));
+
+// --- the profile through a stub emit -----------------------------------------
+
+function recorder() {
+  const state = {};
+  const emit = (key, value) => {
+    state[key] = value;
+  };
+  return { state, emit };
+}
+
+test('the profile declares every key it binds and reports', () =>
+  withUnit(async (d) => {
+    const declared = new Set(profile.manifest.stateKeys.map(keyOf));
+    for (const p of profile.properties(d)) assert.ok(declared.has(p.stateBinding.key), `${p.id} binds ${p.stateBinding.key}`);
+    for (const n of [...profile.manifest.product.layout.channel, ...profile.manifest.product.layout.device]) {
+      const root = n.bind.startsWith('x.') ? n.bind : n.bind.split('.')[0];
+      assert.ok(declared.has(root), `${n.bind} is declared`);
+    }
+    const { state, emit } = recorder();
+    profile.subscribe(d, emit);
+    await d.open();
+    profile.reportAll(d, emit);
+    for (const key of Object.keys(state)) {
+      if (key === 'deviceProperties' || key.endsWith('.firmware') || key.endsWith('.hardware') || key.endsWith('.serial')) continue;
+      assert.ok(declared.has(key), `${key} is declared`);
+    }
+    assert.equal(state.frequency.channels[1], 512.1);
+    assert.equal(state.frequency.channels[7], null, 'an empty slot has no frequency');
+    assert.equal(state['x.lectrosonics.slotPresent'].channels[7], false);
+    assert.deepEqual(state.meters.channels[8], {});
+    assert.deepEqual(state.battery.channels[8], {});
+    assert.equal(state['x.lectrosonics.moduleType'].channels[5], 'SRb');
+    assert.equal(state['x.lectrosonics.mode'].channels[4], 'European Hybrid');
+    assert.equal(state['x.lectrosonics.userGroupU'].channels[1], '472.100, 490.800');
+    assert.equal(state['x.lectrosonics.moduleFirmware'].channels[6], '2.03');
+    assert.equal(state.deviceName, 'OCTOPACK RACK');
+    assert.equal(state['x.lectrosonics.ipAddress'], '192.0.2.60');
+    assert.equal(profile.manifest.product.model.id, 'octopack2');
+    assert.equal(profile.manifest.product.traits.channelCount, 8);
+  }));
+
+const SAMPLES = {
+  deviceName: [undefined, 'FOH OCTO', (s) => s.deviceName === 'FOH OCTO'],
+  channelName: [3, 'KEYS', (s) => s.channelName.channels[3] === 'KEYS'],
+  frequency: [2, 520.0124, (s) => s.frequency.channels[2] === 520.0],
+  powered: [5, false, (s) => s['x.lectrosonics.powered'].channels[5] === false && s['x.lectrosonics.powered'].channels[6] === false],
+  mode: [5, 'Talkback', (s) => s['x.lectrosonics.mode'].channels[5] === 'Talkback'],
+  pilotSquelchBypass: [1, true, (s) => s['x.lectrosonics.pilotSquelchBypass'].channels[1] === true],
+  audioLevel: [4, 30, (s) => s['x.lectrosonics.audioLevel'].channels[4] === 5],
+  smartNr: [2, 'Full', (s) => s['x.lectrosonics.smartNr'].channels[2] === 'Full'],
+  phase: [6, 'Inverted', (s) => s['x.lectrosonics.phase'].channels[6] === 'Inverted'],
+};
+
+test('every property applies against the unit and reports what it read back', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const ids = profile.properties(d).map((p) => p.id);
+    assert.deepEqual([...ids].sort(), Object.keys(SAMPLES).sort());
+    for (const id of ids) {
+      const [channelIndex, value, check] = SAMPLES[id];
+      const { state, emit } = recorder();
+      await profile.apply(d, { propertyId: id, channelIndex, value }, emit);
+      assert.ok(check(state), `${id} read back`);
+    }
+    assert.equal(fake.state.channels[1].rx.chanIndex, (520_000 - 470_100) / 25, 'snapped to 25 kHz on an SRc with a 25 kHz transmitter');
+    assert.equal(fake.state.fd.description, 'FOH OCTO');
+  }));
+
+test('the frequency snaps to the channel step and its band', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const { state, emit } = recorder();
+    // channel 5 is an SRb on block 19 in Normal group mode: 100 kHz steps, 486.400-511.975 MHz
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 5, value: 490.27 }, emit);
+    assert.equal(state.frequency.channels[5], 490.3);
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 5, value: 600 }, emit);
+    assert.equal(state.frequency.channels[5], 511.9);
+  }));
+
+test('bad values are a 400', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const noop = () => {};
+    const bad = [
+      { propertyId: 'frequency', channelIndex: 1, value: 'high' },
+      { propertyId: 'frequency', channelIndex: 9, value: 500 },
+      { propertyId: 'powered', channelIndex: 1, value: 'yes' },
+      { propertyId: 'mode', channelIndex: 1, value: 'Loud' },
+      { propertyId: 'mode', channelIndex: 1, value: 'Talkback' },
+      { propertyId: 'mode', channelIndex: 6, value: 'Talkback' },
+      { propertyId: 'smartNr', channelIndex: 1, value: 'Max' },
+      { propertyId: 'phase', channelIndex: 1, value: true },
+      { propertyId: 'audioLevel', channelIndex: 1, value: '' },
+      { propertyId: 'channelName', channelIndex: 1, value: 42 },
+      { propertyId: 'nonsense', channelIndex: 1, value: 1 },
+    ];
+    for (const command of bad) {
+      await assert.rejects(profile.apply(d, command, noop), (err) => err instanceof HttpError && err.status === 400, JSON.stringify(command));
+    }
+  }));

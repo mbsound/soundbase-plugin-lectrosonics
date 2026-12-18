@@ -115,7 +115,7 @@ test('compatibility modes round-trip between codes and labels', () => {
 async function withUnit(fn, state) {
   const fake = new FakeDsqd(state);
   const port = await fake.start();
-  const d = new DsqdDevice({ host: '127.0.0.1', port, pollGapMs: 5 });
+  const d = new DsqdDevice({ host: '127.0.0.1', port, pollGapMs: 5, client: { timeoutMs: 10_000 } });
   try {
     await fn(d, fake);
   } finally {
@@ -139,7 +139,7 @@ test('a unit that is not a DSQD is refused by name', async () => {
   const s = defaultState();
   s.id = 'M2T';
   await withUnit(async (d) => {
-    await assert.rejects(d.open(), /is a M2T, not a DSQD/);
+    await assert.rejects(d.open(), /is an M2T, not a DSQD/);
   }, s);
 });
 
