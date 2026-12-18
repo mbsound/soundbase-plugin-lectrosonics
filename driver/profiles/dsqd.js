@@ -1,5 +1,6 @@
 // The DSQD on the contract: its product, card, state and settings.
 
+import { HttpError } from '@soundbase/plugin-shell';
 import * as dsqd from '../models/dsqd.js';
 import { DsqdDevice } from '../models/dsqd-device.js';
 import { FakeDsqd } from '../fake/fake-dsqd.js';
@@ -106,6 +107,12 @@ export function reportTx(emit, tx, rx, fast) {
   emit(X('txName'), perChannel(tx, (t, i) => (fast?.[i]?.link ? t.live.name : t.staged.name)));
   emit(X('txBlock'), perChannel(tx, (t, i) => (rx && dsqd.isHybrid(rx[i].compat) ? t.staged.block : '')));
   emit(X('txType'), perChannel(tx, (t) => t.live.type));
+  // digital: what the transmitter reports; hybrid: what the receiver holds for it; other modes have none
+  emit(X('batteryType'), perChannel(tx, (t, i) => {
+    const compat = rx?.[i]?.compat;
+    const type = dsqd.isDigital(compat) ? (fast?.[i]?.link ? t.live.batteryType : null) : dsqd.isHybrid(compat) ? t.staged.batteryType : null;
+    return type == null ? '' : (dsqd.BATTERY_TYPES[type] ?? `Type ${type}`);
+  }));
 }
 
 export function reportMf(emit, mf) {
@@ -142,7 +149,7 @@ export function reportGroups(emit, rx, ug) {
 
 const reportTt = (emit, tt) => emit(X('testTone'), perChannel(tt, (on) => on));
 
-const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
+const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'batteryType', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
 
 const PRODUCT = {
   deviceTypeId: productId(KEY),
@@ -169,6 +176,7 @@ const PRODUCT = {
       { type: 'value', bind: X('batteryVolts'), label: 'Battery voltage', unit: 'V', format: 'text', region: 'detail' },
       { type: 'value', bind: X('batteryTimer'), label: 'Battery timer', format: 'text', region: 'detail' },
       { type: 'value', bind: X('batteryWarning'), label: 'Battery', format: 'text', region: 'detail' },
+      { type: 'value', bind: X('batteryType'), label: 'Battery type', format: 'text', region: 'detail' },
       { type: 'indicator', bind: X('txMute'), label: 'Transmitter muted', tone: 'warning', region: 'detail' },
       { type: 'indicator', bind: X('keysMatch'), label: 'Keys match', tone: 'success', region: 'detail' },
       { type: 'value', bind: X('txBlock'), label: 'Transmitter block', format: 'text', region: 'detail' },
@@ -236,6 +244,11 @@ export default {
       chProp('mute', 'Mute output', { type: 'boolean' }, 'mute'),
       chProp('powered', 'Receiver powered', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
       chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'receiver' }),
+      // set here only in a hybrid mode; a digital transmitter is set on the transmitter itself
+      chProp('batteryType', 'Transmitter battery type', { type: 'enum', options: [...dsqd.BATTERY_TYPES] }, X('batteryType'), {
+        group: 'receiver',
+        visibleWhen: { property: 'mode', in: dsqd.COMPAT_MODES.filter((m) => dsqd.isHybrid(m.code)).map((m) => m.label) },
+      }),
       chProp('diversityMode', 'Diversity (sets both channels of the pair)', { type: 'enum', options: [...dsqd.diversityModes(d?.identity?.hardware)] }, X('diversityMode'), { group: 'receiver' }),
       chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...dsqd.GROUP_TUNING] }, X('groupTuning'), { group: 'receiver' }),
       // one list per group, shown while that group is selected; a group with no entries offers none
@@ -312,6 +325,18 @@ export default {
         const g = d.state.ug?.[dsqd.GROUP_TUNING.indexOf(command.propertyId.slice(-1)) - 1];
         const khz = g?.frequencies[v.option(groupEntries(g))];
         return showRx(await d.setChannel(ch, 'frequencyKhz', khz));
+      }
+      case 'batteryType': {
+        const ch = v.channel();
+        const type = v.option(dsqd.BATTERY_TYPES);
+        if (!d.state.rx && !(await d.poll('pollrx'))) throw new Error('the DSQD did not answer pollrx; nothing was changed');
+        const compat = d.state.rx[ch - 1].compat;
+        if (!dsqd.isHybrid(compat)) {
+          throw new HttpError(409, 'not_offered', `channel ${ch} is in ${dsqd.compatLabel(compat)}: the battery type is set on the transmitter itself in this mode`);
+        }
+        const tx = await d.setChannel(ch, 'txBatteryType', type);
+        if (tx) reportTx(emit, tx, d.state.rx, d.state.fast);
+        return undefined;
       }
       case 'testTone': {
         const ch = v.channel();

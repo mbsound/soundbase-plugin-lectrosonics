@@ -162,6 +162,13 @@
             "region": "detail"
           },
           {
+            "type": "value",
+            "bind": "x.lectrosonics.batteryType",
+            "label": "Battery type",
+            "format": "text",
+            "region": "detail"
+          },
+          {
             "type": "indicator",
             "bind": "x.lectrosonics.txMute",
             "label": "Transmitter muted",
@@ -1883,6 +1890,11 @@
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.batteryType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.link",
       "scope": "channel",
       "op": "merge"
@@ -2239,11 +2251,6 @@
     },
     {
       "key": "x.lectrosonics.stepSize",
-      "scope": "channel",
-      "op": "merge"
-    },
-    {
-      "key": "x.lectrosonics.batteryType",
       "scope": "channel",
       "op": "merge"
     },

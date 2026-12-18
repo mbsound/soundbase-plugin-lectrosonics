@@ -266,3 +266,26 @@ test('group tuning: each group with entries offers them, and picking one tunes t
     await assert.rejects(profile.apply(d, { propertyId: 'groupEntryU', channelIndex: 1, value: '99 · 1.000 MHz' }, () => {}), (e) => e.status === 400);
   });
 });
+
+test('battery type: set on the receiver in a hybrid mode, shown from the transmitter in digital, refused there', async () => {
+  const { default: profile } = await import('../driver/profiles/dsqd.js');
+  await withUnit(async (d, fake) => {
+    await d.open();
+    const seen = new Map();
+    const emit = (k, v) => seen.set(k, v);
+    profile.reportAll(d, emit);
+    // channel 1 is digital (its transmitter reports AA Lithium), channel 3 is NA Hybrid
+    assert.equal(seen.get('x.lectrosonics.batteryType').channels[1], 'AA Lithium');
+    const prop = profile.properties(d).find((p) => p.id === 'batteryType');
+    assert.deepEqual(prop.value.options, ['AA Alkaline', 'AA Lithium', '9V Alkaline', '9V Lithium', 'LB-50 Lithium']);
+    assert.deepEqual(prop.visibleWhen, { property: 'mode', in: ['NA Hybrid', 'EU Hybrid', 'NU Hybrid', 'JA Hybrid'] });
+    await profile.apply(d, { propertyId: 'batteryType', channelIndex: 3, value: '9V Lithium' }, emit);
+    assert.ok(fake.log.includes('txbatt(3)=3'));
+    assert.equal(fake.state.channels[2].tx[1].batteryType, 3);
+    assert.equal(seen.get('x.lectrosonics.batteryType').channels[3], '9V Lithium');
+    const before = fake.log.length;
+    await assert.rejects(profile.apply(d, { propertyId: 'batteryType', channelIndex: 1, value: 'AA Alkaline' }, emit), (e) => e.status === 409 && /set on the transmitter itself/.test(e.message));
+    assert.equal(fake.log.filter((l) => l.startsWith('txbatt')).length, fake.log.slice(0, before).filter((l) => l.startsWith('txbatt')).length, 'nothing sent');
+    await assert.rejects(profile.apply(d, { propertyId: 'batteryType', channelIndex: 3, value: 'NiCad' }, emit), (e) => e.status === 400);
+  });
+});

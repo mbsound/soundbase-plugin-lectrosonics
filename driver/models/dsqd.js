@@ -56,6 +56,14 @@ export const isHybrid = (code) => code >= 3 && code <= 6;
 export const SMART_NR = Object.freeze(['Off', 'Normal', 'Full']);
 
 /**
+ * Transmitter battery types. In a hybrid mode the receiver holds the type
+ * (`txbatt`), because a hybrid transmitter does not report it and the level
+ * is read from the voltage; in digital mode the transmitter reports its own.
+ */
+export const BATTERY_TYPES = Object.freeze(['AA Alkaline', 'AA Lithium', '9V Alkaline', '9V Lithium', 'LB-50 Lithium']);
+export const isDigital = (code) => code === 0;
+
+/**
  * Diversity modes, set for a pair of channels (1+2, 3+4) and held by the first
  * channel of the pair: 0 switched, 1 vector (ratio on first-generation
  * hardware, which reports hardware version DSQD-0), 2 frequency diversity.
@@ -291,6 +299,7 @@ export const CHANNEL_COMMANDS = Object.freeze({
   name: 'rxname',
   txName: 'txname',
   txBlock: 'txblock',
+  txBatteryType: 'txbatt',
   testTone: 'rxtone',
 });
 

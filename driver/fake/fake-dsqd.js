@@ -325,6 +325,12 @@ export class FakeDsqd extends FakeLecnet {
       case 'rxtben':
         each((c, v) => (c.rx.talkback = num(v) === 1));
         return true;
+      case 'txbatt': {
+        const types = values.map(num);
+        if (types.some((t) => !(t >= 0 && t < dsqd.BATTERY_TYPES.length))) return false;
+        each((c, v) => (c.tx[1].batteryType = num(v)));
+        return true;
+      }
       case 'txname':
         each((c, v) => (c.tx[1].name = String(v).slice(0, dsqd.NAME_BYTES)));
         return true;
