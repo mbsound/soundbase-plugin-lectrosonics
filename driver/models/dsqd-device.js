@@ -128,34 +128,6 @@ export class DsqdDevice extends LecnetDevice {
 
   // --- infrared transfers ------------------------------------------------------
 
-  /**
-   * Run an IR transfer and wait for its outcome. The unit answers `irok?` with
-   * 255 while the transfer is under way, 0 when it failed, and anything else
-   * when it succeeded. Polling pauses meanwhile.
-   */
-  async irTransfer(line, { timeoutMs = 15_000, gapMs = 200 } = {}) {
-    const wasRunning = this.running;
-    this.running = false;
-    clearTimeout(this.loopTimer);
-    try {
-      await this.send(line);
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        const reply = await this.client.ask('irok?');
-        if (/ERROR/i.test(reply)) return true;
-        const code = Number(String(reply).trim().split(/\s+/)[1]);
-        if (code !== 255) return code !== 0;
-        if (Date.now() > deadline) return false;
-        await new Promise((r) => setTimeout(r, gapMs));
-      }
-    } finally {
-      if (wasRunning && !this.closed) {
-        this.running = true;
-        this.schedule();
-      }
-    }
-  }
-
   async irChannel(ch, action) {
     this.checkChannel(ch, dsqd.CHANNELS);
     const build = dsqd.IR_ACTIONS[action];

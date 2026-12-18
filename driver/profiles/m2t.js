@@ -1,9 +1,12 @@
 // The M2T / M2T-X on the contract: its product, card, state and settings.
 //
 // Each channel is one RF carrier. Its two audio inputs are the card's two
-// audio meters (left and right); the channel mute is both inputs muted. The
-// beltpack settings the unit holds are shown as detail rows and not written.
+// audio meters (left and right); the channel mute is both inputs muted. Each
+// channel also holds the settings it sends its beltpack by IR; they are set
+// here and reach the beltpack with the next IR "Send all". A scan a receiver
+// sends the unit by IR is shown as a spectrum view.
 
+import { HttpError } from '@soundbase/plugin-shell';
 import * as m2t from '../models/m2t.js';
 import { M2tDevice } from '../models/m2t-device.js';
 import { FakeM2t } from '../fake/fake-m2t.js';
@@ -31,8 +34,38 @@ const MODE_LABELS = m2t.COMPAT_MODES.map((m) => m.label);
 const DEFAULT_TUNING = m2t.tuningOf('M2T/E01', 'A1B1');
 
 const INPUT_KEYS = ['Name', 'Mute', 'Clip', 'Level', 'Trim', 'Type', 'Phase'].flatMap((k) => [`input1${k}`, `input2${k}`]);
-const BELTPACK_KEYS = ['beltpackName', 'beltpackMixMode', 'beltpackPreGain', 'beltpackLimiter', 'beltpackBatteryType', 'beltpackLocked'];
-const CHANNEL_KEYS = ['mode', 'rfEnabled', 'rfPower', 'pllLocked', 'audioClip', 'input1Label', 'input2Label', ...INPUT_KEYS, ...BELTPACK_KEYS];
+/** Beltpack settings: property id -> the page field, how it is shown, and how a value goes back on the wire. */
+const BELTPACK = Object.freeze({
+  beltpackName: { field: 'name', show: (p) => p.name, wire: (v) => v.text() },
+  beltpackUseTxName: { field: 'useTxName', show: (p) => p.useTxName, wire: (v) => v.bool() },
+  beltpackMixMode: { field: 'mixMode', show: (p) => m2t.MIX_MODE[p.mixMode] ?? String(p.mixMode), wire: (v) => v.option(m2t.MIX_MODE) },
+  beltpackMeterMode: { field: 'meterMode', show: (p) => m2t.METER_MODE[p.meterMode] ?? String(p.meterMode), wire: (v) => v.option(m2t.METER_MODE) },
+  beltpackPreGain: { field: 'preGain', show: (p) => m2t.preGainLabel(p.preGain), wire: (v, d) => m2t.preGainFromLabel(m2t.preGainOptions(firmwareOf(d))[v.option(m2t.preGainOptions(firmwareOf(d)))]) },
+  beltpackLimiter: { field: 'limiter', show: (p) => m2t.limiterLabel(p.limiter), wire: (v, d) => m2t.limiterFromLabel(m2t.limiterOptions(firmwareOf(d))[v.option(m2t.limiterOptions(firmwareOf(d)))]) },
+  beltpackWidth: { field: 'width', show: (p) => p.width, wire: (v) => clamp(Math.round(v.num()), m2t.PERCENT.min, m2t.PERCENT.max) },
+  beltpackBalance: { field: 'balance', show: (p) => p.balance, wire: (v) => clamp(Math.round(v.num()), m2t.BALANCE.min, m2t.BALANCE.max) },
+  beltpackHfCorner: { field: 'hfCorner', show: (p) => m2t.HF_CORNER[p.hfCorner] ?? String(p.hfCorner), wire: (v) => v.option(m2t.HF_CORNER) },
+  beltpackHfGain: { field: 'hfGain', show: (p) => m2t.HF_GAIN[p.hfGain] ?? String(p.hfGain), wire: (v) => v.option(m2t.HF_GAIN) },
+  beltpackBatteryType: { field: 'batteryType', show: (p) => m2t.BATTERY_TYPE[p.batteryType] ?? String(p.batteryType), wire: (v) => v.option(m2t.BATTERY_TYPE) },
+  beltpackBatteryAlert: { field: 'batteryAlert', show: (p) => p.batteryAlert ?? false, wire: (v) => v.bool() },
+  beltpackLcdTimeout: { field: 'lcdTimeout', show: (p) => m2t.BP_LCD_TIMEOUT[p.lcdTimeout] ?? String(p.lcdTimeout), wire: (v) => v.option(m2t.BP_LCD_TIMEOUT) },
+  beltpackLedMode: { field: 'ledMode', show: (p) => m2t.LED_MODE[p.ledMode] ?? '', wire: (v) => v.option(m2t.LED_MODE) },
+  beltpackLocked: { field: 'panelLock', show: (p) => p.panelLock, wire: (v) => v.bool() },
+  beltpackVolumeLock: { field: 'volumeLock', show: (p) => p.volumeLock ?? false, wire: (v) => v.bool() },
+  beltpackMasterVolume: { field: 'masterVolume', show: (p) => p.masterVolume ?? 0, wire: (v) => clamp(Math.round(v.num()), m2t.PERCENT.min, m2t.PERCENT.max) },
+  beltpackTaper: { field: 'taperLinear', show: (p) => (p.taperLinear == null ? '' : m2t.TAPER[p.taperLinear ? 1 : 0]), wire: (v) => v.option(m2t.TAPER) === 1 },
+  beltpackEarpiece: { field: 'earpieceMono', show: (p) => (p.earpieceMono == null ? '' : m2t.EARPIECE[p.earpieceMono ? 1 : 0]), wire: (v) => v.option(m2t.EARPIECE) === 1 },
+});
+const BELTPACK_KEYS = [...Object.keys(BELTPACK), 'beltpackVolume1', 'beltpackVolume2'];
+const CHANNEL_KEYS = ['mode', 'rfEnabled', 'rfPower', 'pllLocked', 'audioClip', 'input1Label', 'input2Label', 'irSync', 'irSyncResult', ...INPUT_KEYS, ...BELTPACK_KEYS];
+const DEVICE_KEYS = ['rfBand', 'keyPolicy', 'keyStatus', 'keyAction', 'keyResult', 'lcdBrightness', 'dhcp', 'netmask', 'gateway', 'tcpPort', 'irScanStatus'];
+
+const READY = '—';
+const KEY_ACTIONS = [READY, 'Create key', 'Wipe key'];
+const clockTime = () => new Date().toTimeString().slice(0, 5);
+const firmwareOf = (d) => d?.identity?.firmware ?? '';
+const readOnly = (id, label, key, value, extra = {}) => ({ id, access: 'readOnly', label, stateBinding: { key }, value, ...extra });
+const irOptions = (d) => [READY, ...Object.keys(m2t.IR_ACTIONS).filter((a) => a !== 'Send key' || !d || d.readable.keyPolicy)];
 
 const powerLabel = (levels, i) => levels[i] ?? `Level ${i}`;
 /** The unit's four analog inputs: A1 and A2 feed channel 1, B1 and B2 channel 2. */
@@ -78,13 +111,15 @@ export function reportChannels(emit, channels, powerLevels = m2t.POWER_LEVELS) {
 }
 
 export function reportBeltpacks(emit, beltpacks) {
-  emit(X('beltpackName'), perChannel(beltpacks, (p) => p.name));
-  emit(X('beltpackMixMode'), perChannel(beltpacks, (p) => m2t.MIX_MODE[p.mixMode] ?? String(p.mixMode)));
-  emit(X('beltpackPreGain'), perChannel(beltpacks, (p) => m2t.preGainDb(p.preGain)));
-  emit(X('beltpackLimiter'), perChannel(beltpacks, (p) => m2t.limiterLabel(p.limiter)));
-  emit(X('beltpackBatteryType'), perChannel(beltpacks, (p) => m2t.BATTERY_TYPE[p.batteryType] ?? String(p.batteryType)));
-  emit(X('beltpackLocked'), perChannel(beltpacks, (p) => p.panelLock));
+  for (const [id, spec] of Object.entries(BELTPACK)) emit(X(id), perChannel(beltpacks, spec.show));
+  emit(X('beltpackVolume1'), perChannel(beltpacks, (p) => p.mixVolume[0]));
+  emit(X('beltpackVolume2'), perChannel(beltpacks, (p) => p.mixVolume[1]));
 }
+
+const UNIVERSAL = m2t.KEY_POLICY.indexOf('Universal');
+const VOLATILE = m2t.KEY_POLICY.indexOf('Volatile');
+export const keyStatus = (frame) =>
+  frame.keyPolicy == null ? '' : frame.keyPolicy === UNIVERSAL ? 'Universal key' : !frame.rxHasKey ? 'No key: create one' : frame.keyPolicy === VOLATILE ? 'Key held until power-off' : 'Key stored';
 
 export function reportFrame(emit, frame) {
   emit('deviceName', frame.description);
@@ -92,6 +127,13 @@ export function reportFrame(emit, frame) {
   emit(X('macAddress'), frame.mac);
   emit(X('panelLock'), frame.panelLock);
   emit(X('keyPolicy'), frame.keyPolicy == null ? '' : (m2t.KEY_POLICY[frame.keyPolicy] ?? String(frame.keyPolicy)));
+  emit(X('keyStatus'), keyStatus(frame));
+  emit(X('lcdBrightness'), m2t.LCD_BRIGHTNESS[frame.backlight] ?? String(frame.backlight));
+  emit(X('dhcp'), frame.dhcp);
+  emit(X('netmask'), frame.netmask);
+  emit(X('gateway'), frame.gateway);
+  emit(X('tcpPort'), frame.tcpPort);
+  emit(X('irScanStatus'), frame.scanCounter === 255 || frame.scanCounter == null ? 'No scan received' : 'A scan has been received: see the spectrum view');
 }
 
 /** Report a whole page's events. */
@@ -111,7 +153,7 @@ const PRODUCT = {
   manufacturer: MANUFACTURER,
   model: { id: 'm2t', name: 'M2T', displayName: 'Lectrosonics M2T' },
   family: { id: 'lectrosonics-m2t', name: 'M2T' },
-  capabilities: { meters: true, name: true, frequency: true, mute: true },
+  capabilities: { meters: true, name: true, frequency: true, mute: true, spectrumAnalyzer: true },
   traits: { isTransmitter: true, isIem: true, isRackDevice: true, channelCount: m2t.CHANNELS },
   channelName: channelNameRule(m2t.NAME_BYTES),
   layout: {
@@ -137,7 +179,7 @@ const PRODUCT = {
       detail({ type: 'indicator', bind: X('pllLocked'), label: 'Locked', tone: 'success' }),
       detail({ type: 'value', bind: X('beltpackName'), label: 'Beltpack name', format: 'text' }),
       detail({ type: 'value', bind: X('beltpackMixMode'), label: 'Beltpack mix', format: 'text' }),
-      detail({ type: 'value', bind: X('beltpackPreGain'), label: 'Beltpack gain', unit: 'dB', format: 'integer' }),
+      detail({ type: 'value', bind: X('beltpackPreGain'), label: 'Beltpack gain', format: 'text' }),
       detail({ type: 'value', bind: X('beltpackLimiter'), label: 'Beltpack limiter', format: 'text' }),
       detail({ type: 'value', bind: X('beltpackBatteryType'), label: 'Beltpack battery', format: 'text' }),
       detail({ type: 'indicator', bind: X('beltpackLocked'), label: 'Beltpack locked', tone: 'warning' }),
@@ -168,6 +210,43 @@ const inputProps = (n) =>
 
 const INPUT_PROP = /^input([12])(Name|Mute|Type|Level|Trim|Phase)$/;
 
+/** The beltpack settings a unit offers: an M2T-X lacks the volume and earpiece ones; older firmware lacks some values. */
+function beltpackProps(d) {
+  const r = d?.readable;
+  const x = r?.x ?? false;
+  const fw = firmwareOf(d);
+  const flagsE = d?.state?.frame?.layout?.flagsE ?? true;
+  const at = { group: 'beltpack' };
+  const pct = { type: 'number', min: m2t.PERCENT.min, max: m2t.PERCENT.max, step: 1, unit: '%' };
+  return [
+    chProp('beltpackName', 'Beltpack name', { type: 'string', maxLength: m2t.NAME_BYTES }, X('beltpackName'), at),
+    chProp('beltpackUseTxName', "Show the transmitter's name", { type: 'boolean' }, X('beltpackUseTxName'), at),
+    chProp('beltpackMixMode', 'Mix mode', { type: 'enum', options: [...m2t.MIX_MODE] }, X('beltpackMixMode'), at),
+    chProp('beltpackVolume1', 'Custom mix: volume 1', pct, X('beltpackVolume1'), { ...at, visibleWhen: { property: 'beltpackMixMode', in: ['Custom'] } }),
+    chProp('beltpackVolume2', 'Custom mix: volume 2', pct, X('beltpackVolume2'), { ...at, visibleWhen: { property: 'beltpackMixMode', in: ['Custom'] } }),
+    chProp('beltpackBalance', 'Balance', { type: 'number', min: m2t.BALANCE.min, max: m2t.BALANCE.max, step: 1 }, X('beltpackBalance'), at),
+    chProp('beltpackWidth', 'Stereo width', pct, X('beltpackWidth'), at),
+    chProp('beltpackPreGain', 'Pre-gain', { type: 'enum', options: m2t.preGainOptions(fw) }, X('beltpackPreGain'), at),
+    chProp('beltpackLimiter', 'Limiter threshold', { type: 'enum', options: m2t.limiterOptions(fw) }, X('beltpackLimiter'), at),
+    chProp('beltpackHfCorner', 'HF boost corner', { type: 'enum', options: [...m2t.HF_CORNER] }, X('beltpackHfCorner'), at),
+    chProp('beltpackHfGain', 'HF boost', { type: 'enum', options: [...m2t.HF_GAIN] }, X('beltpackHfGain'), at),
+    chProp('beltpackMeterMode', 'Meter', { type: 'enum', options: [...m2t.METER_MODE] }, X('beltpackMeterMode'), at),
+    ...(x
+      ? []
+      : [
+          ...(!r || r.masterVolume ? [chProp('beltpackMasterVolume', 'Master volume', pct, X('beltpackMasterVolume'), at)] : []),
+          chProp('beltpackVolumeLock', 'Lock the volume', { type: 'boolean' }, X('beltpackVolumeLock'), at),
+          chProp('beltpackTaper', 'Volume taper', { type: 'enum', options: [...m2t.TAPER] }, X('beltpackTaper'), at),
+          chProp('beltpackEarpiece', 'Earpiece', { type: 'enum', options: [...m2t.EARPIECE] }, X('beltpackEarpiece'), at),
+        ]),
+    chProp('beltpackBatteryType', 'Battery type', { type: 'enum', options: [...m2t.BATTERY_TYPE] }, X('beltpackBatteryType'), at),
+    ...(flagsE ? [chProp('beltpackBatteryAlert', 'Low battery beep', { type: 'boolean' }, X('beltpackBatteryAlert'), at)] : []),
+    chProp('beltpackLedMode', 'LEDs', { type: 'enum', options: flagsE ? [...m2t.LED_MODE] : m2t.LED_MODE.slice(0, 2) }, X('beltpackLedMode'), at),
+    chProp('beltpackLcdTimeout', 'LCD backlight', { type: 'enum', options: [...m2t.BP_LCD_TIMEOUT] }, X('beltpackLcdTimeout'), at),
+    chProp('beltpackLocked', "Lock the beltpack's front panel", { type: 'boolean' }, X('beltpackLocked'), at),
+  ];
+}
+
 export default {
   key: KEY,
   product: PRODUCT.deviceTypeId,
@@ -176,7 +255,19 @@ export default {
   channels: m2t.CHANNELS,
   manifest: {
     product: PRODUCT,
-    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys('rfBand', 'keyPolicy')],
+    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys(...DEVICE_KEYS)],
+  },
+
+  /** The last scan a receiver sent the unit by IR ("Sync Scan" on the receiver). */
+  scan: {
+    passive: true,
+    geometry: (unit) => (unit ? unit.irScan : m2t.irScanOf('A1B1', '')),
+    sweepTimeMs: 2000,
+    emptyMessage: 'The M2T holds no scan yet. Scan on a receiver, then send the scan to the M2T by IR (Sync Scan); it appears here.',
+    read: async (d) => {
+      const got = await d.readIrScan();
+      return got ? got.levels.map(m2t.scanLevelDbm) : null;
+    },
   },
 
   createDevice: ({ host, port }) => new M2tDevice({ host, port }),
@@ -190,12 +281,21 @@ export default {
     emit(X('rfBand'), d.features.band ?? '');
     const { channels, beltpacks, frame } = d.state;
     reportPage(emit, { channels, beltpacks, frame }, d);
+    emit(X('irSync'), perChannel(Array.from({ length: m2t.CHANNELS }), () => READY));
+    emit(X('irSyncResult'), perChannel(Array.from({ length: m2t.CHANNELS }), () => ''));
+    emit(X('keyAction'), READY);
+    emit(X('keyResult'), '');
   },
 
   propertyGroups: [
-    { id: 'transmitter', label: 'Transmitter' },
-    { id: 'input1', label: 'First input (A1 on channel 1, B1 on channel 2)' },
-    { id: 'input2', label: 'Second input (A2 on channel 1, B2 on channel 2)' },
+    { id: 'transmitter', label: 'Transmitter', collapsed: true },
+    { id: 'input1', label: 'First input (A1 on channel 1, B1 on channel 2)', collapsed: true },
+    { id: 'input2', label: 'Second input (A2 on channel 1, B2 on channel 2)', collapsed: true },
+    { id: 'irSync', label: 'IR sync', collapsed: true },
+    { id: 'beltpack', label: 'Beltpack settings (sent with IR Send all)', collapsed: true },
+    { id: 'frontPanel', label: 'Front panel', collapsed: true },
+    { id: 'encryption', label: 'Encryption', collapsed: true },
+    { id: 'network', label: 'Network', collapsed: true },
   ],
 
   properties(d) {
@@ -212,6 +312,30 @@ export default {
       ...(compat ? [chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'transmitter' })] : []),
       ...inputProps(1),
       ...inputProps(2),
+      // IR transfers with this channel's beltpack
+      chProp('irSync', 'IR sync (hold the beltpack to the IR port)', { type: 'enum', options: irOptions(d) }, X('irSync'), { group: 'irSync' }),
+      { ...readOnly('irSyncResult', 'Last IR sync', X('irSyncResult'), { type: 'string' }), scope: 'channel', group: 'irSync' },
+      { ...readOnly('irScanStatus', 'Scan from a receiver', X('irScanStatus'), { type: 'string' }), scope: 'device', group: 'irSync' },
+      ...beltpackProps(d),
+      // front panel
+      devProp('panelLock', 'Front panel lock', { type: 'boolean' }, X('panelLock'), { group: 'frontPanel' }),
+      devProp('lcdBrightness', 'LCD brightness', { type: 'enum', options: [...m2t.LCD_BRIGHTNESS] }, X('lcdBrightness'), { group: 'frontPanel' }),
+      // encryption, on firmware that has keys
+      ...(!d || d.readable.keyPolicy
+        ? [
+            devProp('keyType', 'Key type', { type: 'enum', options: [...m2t.KEY_POLICY] }, X('keyPolicy'), { group: 'encryption' }),
+            { ...readOnly('keyStatus', 'Key', X('keyStatus'), { type: 'string' }), scope: 'device', group: 'encryption' },
+            devProp('keyAction', 'Key action', { type: 'enum', options: KEY_ACTIONS }, X('keyAction'), { group: 'encryption', visibleWhen: { property: 'keyType', in: m2t.KEY_POLICY.filter((k) => k !== 'Universal') } }),
+            { ...readOnly('keyResult', 'Last key action', X('keyResult'), { type: 'string' }), scope: 'device', group: 'encryption' },
+          ]
+        : []),
+      // network: shown, not changed here
+      { ...readOnly('dhcp', 'DHCP', X('dhcp'), { type: 'boolean' }), scope: 'device', group: 'network' },
+      { ...readOnly('ipAddress', 'IP address', X('ipAddress'), { type: 'string', format: 'ipv4' }), scope: 'device', group: 'network' },
+      { ...readOnly('netmask', 'Netmask', X('netmask'), { type: 'string', format: 'subnetMask' }), scope: 'device', group: 'network' },
+      { ...readOnly('gateway', 'Default gateway', X('gateway'), { type: 'string', format: 'ipv4' }), scope: 'device', group: 'network' },
+      { ...readOnly('tcpPort', 'TCP port', X('tcpPort'), { type: 'number' }), scope: 'device', group: 'network' },
+      { ...readOnly('macAddress', 'MAC address', X('macAddress'), { type: 'string' }), scope: 'device', group: 'network' },
     ];
   },
 
@@ -240,7 +364,45 @@ export default {
           throw v.unknown();
       }
     }
+    const bp = BELTPACK[id];
+    if (bp) {
+      const ch = v.channel();
+      return report(await d.setBeltpack(ch, bp.field, bp.wire(v, d)));
+    }
     switch (id) {
+      case 'beltpackVolume1':
+      case 'beltpackVolume2': {
+        const ch = v.channel();
+        return report(await d.setMixVolume(ch, Number(id.slice(-1)), v.num()));
+      }
+      case 'irSync': {
+        const ch = v.channel();
+        const options = irOptions(d);
+        const action = options[v.option(options)];
+        if (action === READY) return undefined;
+        const ok = await d.irChannel(ch, action);
+        reportPage(emit, { channels: d.state.channels, beltpacks: d.state.beltpacks, frame: d.state.frame }, d);
+        emit(X('irSync'), { channels: { [ch]: READY } });
+        emit(X('irSyncResult'), { channels: { [ch]: `${action}: ${ok ? 'done' : 'failed'} ${clockTime()}` } });
+        if (!ok) throw new HttpError(409, 'ir_failed', `${action} on channel ${ch} failed: hold the beltpack's IR port close to the M2T's and try again`);
+        return undefined;
+      }
+      case 'panelLock':
+        return report(await d.setFrame(m2t.FRAME_COMMANDS.panelLock, v.bool() ? 1 : 0));
+      case 'lcdBrightness':
+        return report(await d.setFrame(m2t.FRAME_COMMANDS.lcdBrightness, v.option(m2t.LCD_BRIGHTNESS)));
+      case 'keyType':
+        return report(await d.setKeyPolicy(v.option(m2t.KEY_POLICY)));
+      case 'keyAction': {
+        const action = KEY_ACTIONS[v.option(KEY_ACTIONS)];
+        if (action === READY) return undefined;
+        const policy = d.state.frame?.keyPolicy ?? UNIVERSAL;
+        if (policy === UNIVERSAL) throw new HttpError(409, 'not_offered', 'the Universal key type uses no key of its own: choose Shared, Standard or Volatile first');
+        report(action === 'Create key' ? await d.createKey() : await d.setKeyPolicy(policy));
+        emit(X('keyAction'), READY);
+        emit(X('keyResult'), `${action}: done ${clockTime()}`);
+        return undefined;
+      }
       case 'deviceName':
         return report(await d.setDescription(v.text()));
       case 'channelName': {

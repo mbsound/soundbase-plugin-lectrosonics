@@ -343,7 +343,8 @@
         "meters": true,
         "name": true,
         "frequency": true,
-        "mute": true
+        "mute": true,
+        "spectrumAnalyzer": true
       },
       "traits": {
         "isTransmitter": true,
@@ -637,8 +638,7 @@
             "type": "value",
             "bind": "x.lectrosonics.beltpackPreGain",
             "label": "Beltpack gain",
-            "unit": "dB",
-            "format": "integer",
+            "format": "text",
             "region": "detail"
           },
           {
@@ -2327,7 +2327,17 @@
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.beltpackUseTxName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.beltpackMixMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackMeterMode",
       "scope": "channel",
       "op": "merge"
     },
@@ -2342,12 +2352,77 @@
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.beltpackWidth",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackBalance",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackHfCorner",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackHfGain",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.beltpackBatteryType",
       "scope": "channel",
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.beltpackBatteryAlert",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackLcdTimeout",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackLedMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.beltpackLocked",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackVolumeLock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackMasterVolume",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackTaper",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackEarpiece",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackVolume1",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.beltpackVolume2",
       "scope": "channel",
       "op": "merge"
     },
@@ -2358,6 +2433,11 @@
     },
     {
       "key": "x.lectrosonics.keyPolicy",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.irScanStatus",
       "scope": "device",
       "op": "replace"
     },

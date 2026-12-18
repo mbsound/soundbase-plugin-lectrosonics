@@ -107,6 +107,82 @@ export class M2tDevice extends LecnetDevice {
     return this.set(m2t.INPUT_COMMANDS.mute, '*,*', values, this.pollName);
   }
 
+  /** A beltpack setting for channel `ch`; `key` is a BELTPACK_COMMANDS key. The beltpack gets it with the next IR "Send all". */
+  async setBeltpack(ch, key, value) {
+    this.checkChannel(ch, m2t.CHANNELS);
+    const name = m2t.BELTPACK_COMMANDS[key];
+    if (!name) throw new LecnetError(`unknown beltpack setting ${key}`);
+    const r = this.readable;
+    if (r.x && ['volumeLock', 'taperLinear', 'masterVolume', 'earpieceMono'].includes(key)) {
+      throw new LecnetError(`an ${this.identity?.model ?? 'M2T-X'} has no beltpack ${key} setting`);
+    }
+    if (key === 'masterVolume' && !r.masterVolume) throw new LecnetError('this firmware has no beltpack master volume');
+    return this.set(name, ch, encodeBeltpack(key, value), this.pollName);
+  }
+
+  /** A beltpack mix volume, `side` 1 or 2, 0-100. */
+  async setMixVolume(ch, side, value) {
+    this.checkChannel(ch, m2t.CHANNELS);
+    if (side !== 1 && side !== 2) throw new LecnetError(`mix volume ${side} does not exist`);
+    const v = Math.max(m2t.PERCENT.min, Math.min(m2t.PERCENT.max, Math.round(Number(value))));
+    await this.send(buildSet(m2t.MIX_VOLUME_COMMAND, [ch, side], v));
+    return this.readBack();
+  }
+
+  /** An IR transfer with channel `ch`'s beltpack; `action` is an IR_ACTIONS key. Resolves true when it worked. */
+  async irChannel(ch, action) {
+    this.checkChannel(ch, m2t.CHANNELS);
+    const code = m2t.IR_ACTIONS[action];
+    if (code == null) throw new LecnetError(`unknown IR action ${action}`);
+    if (action === 'Send key' && !this.readable.keyPolicy) throw new LecnetError('this firmware has no encryption keys');
+    const ok = await this.irTransfer(code === 'irsendkey' ? 'irsendkey' : `rxir(${ch})=${code}`);
+    await this.readBack();
+    return ok;
+  }
+
+  /** A front-panel or key setting `name=value`; resolves the read-back page's events. */
+  async setFrame(name, value) {
+    return this.set(name, null, value, this.pollName);
+  }
+
+  async setKeyPolicy(type) {
+    if (!this.readable.keyPolicy) throw new LecnetError('this firmware has no encryption keys');
+    if (!(type >= 0 && type < m2t.KEY_POLICY.length)) throw new LecnetError(`key type ${type} does not exist`);
+    return this.setFrame(m2t.FRAME_COMMANDS.keyPolicy, type);
+  }
+
+  async createKey() {
+    if (!this.readable.keyPolicy) throw new LecnetError('this firmware has no encryption keys');
+    await this.send('createkey');
+    return this.readBack();
+  }
+
+  /**
+   * The last scan a receiver sent this unit by IR: `{ counter, levels }` (raw
+   * bytes, one per point of `irScan`), or null when none has arrived. Read
+   * again only when the page's scan counter changes.
+   */
+  async readIrScan() {
+    const counter = this.state.frame?.scanCounter;
+    if (counter == null || counter === 255) return null;
+    if (this.irScanCache?.counter === counter) return this.irScanCache;
+    const geo = this.irScan;
+    const levels = new Array(geo.points).fill(0);
+    for (let offset = 0; offset < geo.points; offset += m2t.IR_SCAN_PAGE) {
+      const count = Math.min(m2t.IR_SCAN_PAGE, geo.points - offset);
+      const hex = await this.client.page(`${geo.command}(${offset},${count})`);
+      if (hex == null || hex.length / 2 < count) throw new LecnetError(`the ${this.dialect.model} did not return its scan`);
+      [...Buffer.from(hex.slice(0, count * 2), 'hex')].forEach((b, i) => (levels[offset + i] = b));
+    }
+    this.irScanCache = { counter, levels };
+    return this.irScanCache;
+  }
+
+  /** Where a received scan's points lie: the transmitter's block, 100 kHz apart. */
+  get irScan() {
+    return m2t.irScanOf(this.features.band, this.identity?.firmware ?? '');
+  }
+
   async setDescription(text) {
     const value = String(text ?? '').slice(0, m2t.DESC_BYTES);
     if (UNQUOTABLE.test(value)) throw new LecnetError('the description cannot contain quotes or backslashes');
@@ -126,6 +202,27 @@ function encodeChannel(key, value) {
       return text(value);
     case 'rfOn':
       return value ? 1 : 0;
+    default:
+      return Math.trunc(Number(value));
+  }
+}
+
+function encodeBeltpack(key, value) {
+  switch (key) {
+    case 'name':
+      return text(value);
+    case 'useTxName':
+    case 'panelLock':
+    case 'volumeLock':
+    case 'taperLinear':
+    case 'batteryAlert':
+    case 'earpieceMono':
+      return value ? 1 : 0;
+    case 'width':
+    case 'masterVolume':
+      return Math.max(m2t.PERCENT.min, Math.min(m2t.PERCENT.max, Math.round(Number(value))));
+    case 'balance':
+      return Math.max(m2t.BALANCE.min, Math.min(m2t.BALANCE.max, Math.round(Number(value))));
     default:
       return Math.trunc(Number(value));
   }

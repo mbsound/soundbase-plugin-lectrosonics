@@ -132,6 +132,34 @@ export class LecnetDevice extends EventEmitter {
   // --- writes -----------------------------------------------------------------
 
   /** Send a set or action line; a refusal throws with the line. */
+  /**
+   * An IR transfer: send `line`, then ask `irok?` until the unit is done
+   * (255 = still busy, 0 = failed, anything else = done). Polling pauses
+   * meanwhile. Resolves true when the transfer worked.
+   */
+  async irTransfer(line, { timeoutMs = 15_000, gapMs = 200 } = {}) {
+    const wasRunning = this.running;
+    this.running = false;
+    clearTimeout(this.loopTimer);
+    try {
+      await this.send(line);
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const reply = await this.client.ask('irok?');
+        if (/ERROR/i.test(reply)) return true;
+        const code = Number(String(reply).trim().split(/\s+/)[1]);
+        if (code !== 255) return code !== 0;
+        if (Date.now() > deadline) return false;
+        await new Promise((r) => setTimeout(r, gapMs));
+      }
+    } finally {
+      if (wasRunning && !this.closed) {
+        this.running = true;
+        this.schedule();
+      }
+    }
+  }
+
   async send(line) {
     const ok = await this.client.command(line);
     if (!ok) throw new LecnetError(`the ${this.dialect.model} refused "${line}"`, { command: line });

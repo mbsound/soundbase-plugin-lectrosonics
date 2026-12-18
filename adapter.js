@@ -372,7 +372,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
     },
 
     async setProperty(command) {
-      if (command?.propertyId === 'allowScan' && profile.scan) {
+      if (command?.propertyId === 'allowScan' && profile.scan && !profile.scan.passive) {
         if (typeof command.value !== 'boolean') throw new HttpError(400, 'bad_request', 'allowScan takes true or false');
         scanAllowed.set(device.id, command.value);
         if (!command.value) await activeSweeps.get(device.id)?.stopSweep();
@@ -436,7 +436,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
     emit('connection', { connected: true });
     reportIdentity(identity, emit);
     profile.reportAll(d, emit);
-    if (profile.scan) emit(X('allowScan'), isScanAllowed(device.id));
+    if (profile.scan && !profile.scan.passive) emit(X('allowScan'), isScanAllowed(device.id));
     warn([]);
   }
 
@@ -490,18 +490,26 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
 const SWEEP_GAP_MS = 500;
 const UNIT_WAIT_MS = 15_000;
 
+// A profile's `scan` is one of two kinds:
+//   active   the unit scans when asked (DSQD). Every receiver goes off air
+//            meanwhile, so a sweep needs the user's permission ("Allow scanning").
+//   passive  the unit holds a scan a receiver sent it by IR (M2T). Nothing is
+//            started; each sweep serves the last scan received.
+// `geometry(unit)` gives the points: { startKhz, stepKhz, points }; with no
+// unit yet, the model's default.
 export function createSpectrumAnalyzerAdapter(device, pluginConfig = {}) {
   const profile = profileFor(device);
   const scan = profile.scan;
-  const endKhz = scan ? scan.startKhz + (scan.points - 1) * scan.stepKhz : 0;
-  let view = scan ? { from: 0, to: scan.points - 1 } : null; // point indexes, inclusive
+  let geo = null;
+  let view = null; // point indexes, inclusive
   let sweeping = false;
   let loop = null;
 
-  const toIndex = (hz) => Math.round((hz / 1000 - scan.startKhz) / scan.stepKhz);
+  const endKhz = () => geo.startKhz + (geo.points - 1) * geo.stepKhz;
+  const toIndex = (hz) => Math.round((hz / 1000 - geo.startKhz) / geo.stepKhz);
   const effective = () => ({
-    startHz: (scan.startKhz + view.from * scan.stepKhz) * 1000,
-    stopHz: (scan.startKhz + view.to * scan.stepKhz) * 1000,
+    startHz: (geo.startKhz + view.from * geo.stepKhz) * 1000,
+    stopHz: (geo.startKhz + view.to * geo.stepKhz) * 1000,
     pointCount: view.to - view.from + 1,
     resolved: { sweepTimeMs: scan.sweepTimeMs },
   });
@@ -513,26 +521,28 @@ export function createSpectrumAnalyzerAdapter(device, pluginConfig = {}) {
 
     async open() {
       // Opened before the card's adapter, so it must not wait for the unit: the
-      // scan's range is fixed by the model, and the unit is needed only to sweep.
+      // range comes from the unit when it is already connected, else the model.
       if (!scan) throw new HttpError(501, 'module_not_supported', `the ${profile.model} has no scan`);
       const unit = liveUnits.get(device.id);
+      geo = scan.geometry(unit);
+      view = { from: 0, to: geo.points - 1 };
       return {
         capabilities: {
-          minFrequencyHz: scan.startKhz * 1000,
-          maxFrequencyHz: endKhz * 1000,
-          minStepHz: scan.stepKhz * 1000,
-          maxStepHz: scan.stepKhz * 1000,
+          minFrequencyHz: geo.startKhz * 1000,
+          maxFrequencyHz: endKhz() * 1000,
+          minStepHz: geo.stepKhz * 1000,
+          maxStepHz: geo.stepKhz * 1000,
         },
-        identity: { model: unit?.identity?.model ?? profile.model, firmware: unit?.identity?.firmware ?? "" },
+        identity: { model: unit?.identity?.model ?? profile.model, firmware: unit?.identity?.firmware ?? '' },
       };
     },
 
-    // The unit always scans its whole band at a fixed step; a narrower view is a slice of it.
+    // The scan always covers the whole range at a fixed step; a narrower view is a slice of it.
     async applyConfig(cfg = {}) {
       let from = cfg.startHz != null ? toIndex(cfg.startHz) : view.from;
       let to = cfg.stopHz != null ? toIndex(cfg.stopHz) : view.to;
-      from = Math.min(Math.max(0, from), scan.points - 2);
-      to = Math.min(Math.max(from + 1, to), scan.points - 1);
+      from = Math.min(Math.max(0, from), geo.points - 2);
+      to = Math.min(Math.max(from + 1, to), geo.points - 1);
       view = { from, to };
       return effective();
     },
@@ -541,13 +551,21 @@ export function createSpectrumAnalyzerAdapter(device, pluginConfig = {}) {
       if (sweeping) return;
       const unit = await waitForUnit(device.id, UNIT_WAIT_MS);
       if (!unit) throw new HttpError(503, 'device_unavailable', `the ${profile.model} is not connected; its scan works through the connection its channel cards use`);
-      if (!isScanAllowed(device.id)) {
-        throw new HttpError(409, 'scan_not_allowed', `Scanning takes all of the ${profile.model}'s receivers off air. Turn on "Allow scanning" in its settings first.`);
+      const now = scan.geometry(unit);
+      if (now.startKhz !== geo.startKhz || now.points !== geo.points) {
+        // opened before the unit was known: reopen with the unit's own range
+        adapter.onFatal?.(new Error(`the ${profile.model}'s scan range is ${now.startKhz / 1000}-${(now.startKhz + (now.points - 1) * now.stepKhz) / 1000} MHz; reopening`));
+        return;
       }
-      await scan.start(unit);
+      if (!scan.passive) {
+        if (!isScanAllowed(device.id)) {
+          throw new HttpError(409, 'scan_not_allowed', `Scanning takes all of the ${profile.model}'s receivers off air. Turn on "Allow scanning" in its settings first.`);
+        }
+        await scan.start(unit);
+      }
       sweeping = true;
       activeSweeps.set(device.id, adapter);
-      warn([{ id: 'scanning', severity: 'warning', message: `The ${profile.model} is scanning: its receivers carry no audio until the scan is stopped.` }]);
+      if (!scan.passive) warn([{ id: 'scanning', severity: 'warning', message: `The ${profile.model} is scanning: its receivers carry no audio until the scan is stopped.` }]);
       loop = (async () => {
         while (sweeping) {
           const u = liveUnits.get(device.id);
@@ -555,7 +573,12 @@ export function createSpectrumAnalyzerAdapter(device, pluginConfig = {}) {
             if (!u) throw new Error('not connected');
             const levels = await scan.read(u);
             if (!sweeping) break;
-            onTrace(levels.slice(view.from, view.to + 1));
+            if (levels == null) {
+              warn([{ id: 'no-scan', severity: 'info', message: scan.emptyMessage ?? `The ${profile.model} holds no scan yet.` }]);
+            } else {
+              if (scan.passive) warn([]);
+              onTrace(levels.slice(view.from, view.to + 1));
+            }
           } catch (err) {
             if (!sweeping) break;
             warn([{ id: 'scan-paused', severity: 'warning', message: `The ${profile.model}'s scan cannot be read right now (${err.message}); retrying.` }]);
@@ -571,7 +594,7 @@ export function createSpectrumAnalyzerAdapter(device, pluginConfig = {}) {
       if (activeSweeps.get(device.id) === adapter) activeSweeps.delete(device.id);
       await loop;
       const unit = liveUnits.get(device.id);
-      if (unit) await scan.stop(unit).catch(() => {});
+      if (unit && !scan.passive) await scan.stop(unit).catch(() => {});
       warn([]);
     },
 

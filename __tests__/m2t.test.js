@@ -375,7 +375,34 @@ const VALID = {
   input2Trim: -2,
   input1Phase: 'Inverted',
   input2Phase: 'Inverted',
+  beltpackName: 'IEM PACK',
+  beltpackUseTxName: false,
+  beltpackMixMode: 'Custom',
+  beltpackVolume1: 120,
+  beltpackVolume2: 40,
+  beltpackBalance: -150,
+  beltpackWidth: 55,
+  beltpackPreGain: '+18 dB',
+  beltpackLimiter: 'Off',
+  beltpackHfCorner: '5 kHz',
+  beltpackHfGain: '+9 dB',
+  beltpackMeterMode: 'Post-mix',
+  beltpackMasterVolume: 33,
+  beltpackVolumeLock: true,
+  beltpackTaper: 'Linear',
+  beltpackEarpiece: 'Mono',
+  beltpackBatteryType: 'Rechargeable',
+  beltpackBatteryAlert: false,
+  beltpackLedMode: 'Always off',
+  beltpackLcdTimeout: '5 seconds',
+  beltpackLocked: true,
+  panelLock: true,
+  lcdBrightness: '50%',
+  keyType: 'Shared',
 };
+
+/** Properties that run an action rather than hold a value: tested on their own. */
+const ACTIONS = new Set(['irSync', 'keyAction']);
 
 /** What each property reports after it is applied to channel 2. */
 const EXPECT = {
@@ -398,7 +425,33 @@ const EXPECT = {
   input2Trim: [X('input2Trim'), -2],
   input1Phase: [X('input1Phase'), 'Inverted'],
   input2Phase: [X('input2Phase'), 'Inverted'],
+  beltpackName: [X('beltpackName'), 'IEM PACK'],
+  beltpackUseTxName: [X('beltpackUseTxName'), false],
+  beltpackMixMode: [X('beltpackMixMode'), 'Custom'],
+  beltpackVolume1: [X('beltpackVolume1'), 100],
+  beltpackVolume2: [X('beltpackVolume2'), 40],
+  beltpackBalance: [X('beltpackBalance'), -100],
+  beltpackWidth: [X('beltpackWidth'), 55],
+  beltpackPreGain: [X('beltpackPreGain'), '+18 dB'],
+  beltpackLimiter: [X('beltpackLimiter'), 'Off'],
+  beltpackHfCorner: [X('beltpackHfCorner'), '5 kHz'],
+  beltpackHfGain: [X('beltpackHfGain'), '+9 dB'],
+  beltpackMeterMode: [X('beltpackMeterMode'), 'Post-mix'],
+  beltpackMasterVolume: [X('beltpackMasterVolume'), 33],
+  beltpackVolumeLock: [X('beltpackVolumeLock'), true],
+  beltpackTaper: [X('beltpackTaper'), 'Linear'],
+  beltpackEarpiece: [X('beltpackEarpiece'), 'Mono'],
+  beltpackBatteryType: [X('beltpackBatteryType'), 'Rechargeable'],
+  beltpackBatteryAlert: [X('beltpackBatteryAlert'), false],
+  beltpackLedMode: [X('beltpackLedMode'), 'Always off'],
+  beltpackLcdTimeout: [X('beltpackLcdTimeout'), '5 seconds'],
+  beltpackLocked: [X('beltpackLocked'), true],
+  panelLock: [X('panelLock'), true],
+  lcdBrightness: [X('lcdBrightness'), '50%'],
+  keyType: [X('keyPolicy'), 'Shared'],
 };
+
+const writable = (props) => props.filter((p) => p.access !== 'readOnly' && !ACTIONS.has(p.id));
 
 test('every property binds a declared state key, and the layout binds only declared keys', () => {
   const declared = new Set(profile.manifest.stateKeys.map((k) => (typeof k === 'string' ? k : k.key)));
@@ -409,7 +462,7 @@ test('every property binds a declared state key, and the layout binds only decla
     if (root === 'connection') continue;
     assert.ok(declared.has(root), n.bind);
   }
-  assert.deepEqual(Object.keys(VALID).sort(), [...new Set(profile.properties().map((p) => p.id))].sort(), 'every property is exercised');
+  assert.deepEqual(Object.keys(VALID).sort(), [...new Set(writable(profile.properties()).map((p) => p.id))].sort(), 'every property is exercised');
 });
 
 test('the four inputs are named for the channel they feed: A1, A2 on channel 1, B1, B2 on channel 2', () => {
@@ -444,7 +497,7 @@ test('every property applies against the unit and reports the read-back', () =>
     await d.open();
     const props = profile.properties(d);
     assert.equal(props.find((p) => p.id === 'frequency').value.max, 607.975);
-    for (const p of props) {
+    for (const p of writable(props)) {
       const { emit, seen } = stubEmit();
       const command = { propertyId: p.id, value: VALID[p.id], ...(p.scope === 'channel' ? { channelIndex: 2 } : {}) };
       await profile.apply(d, command, emit);
@@ -504,3 +557,106 @@ test('bad values are a 400', () =>
       await assert.rejects(profile.apply(d, command, () => {}), (err) => err instanceof HttpError && err.status === 400, JSON.stringify(command));
     }
   }));
+
+test('every M2T settings section starts collapsed', () => {
+  assert.ok(profile.propertyGroups.length > 0);
+  assert.deepEqual(profile.propertyGroups.filter((g) => g.collapsed !== true).map((g) => g.id), []);
+  const groups = new Set(profile.propertyGroups.map((g) => g.id));
+  for (const p of profile.properties()) if (p.group) assert.ok(groups.has(p.group), `${p.id} is in group ${p.group}`);
+});
+
+test('beltpack settings are written per channel; the mix volumes per side', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    await d.setBeltpack(1, 'mixMode', 3);
+    assert.ok(fake.log.includes('rxmixmode(1)=3'));
+    await d.setMixVolume(2, 1, 64);
+    assert.ok(fake.log.includes('rxaudvol(2,1)=64'));
+    assert.deepEqual(fake.state.channels[1].beltpack.mixVolume, [64, 100]);
+    await d.setBeltpack(1, 'preGain', m2t.preGainFromLabel('-6 dB'));
+    assert.equal(fake.state.channels[0].beltpack.preGain, -2);
+    await d.setBeltpack(2, 'limiter', m2t.limiterFromLabel('-12 dBFS'));
+    assert.equal(fake.state.channels[1].beltpack.limiter, 4);
+    await assert.rejects(d.setBeltpack(1, 'name', 'A "QUOTE"'), /quotes/);
+  }));
+
+test('an M2T-X offers no master volume, volume lock, taper or earpiece; old firmware no Off limiter or +15/+18 pre-gain', () =>
+  withUnit(
+    async (d) => {
+      await d.open();
+      const ids = new Set(profile.properties(d).map((p) => p.id));
+      for (const id of ['beltpackMasterVolume', 'beltpackVolumeLock', 'beltpackTaper', 'beltpackEarpiece']) assert.ok(!ids.has(id), id);
+      await assert.rejects(d.setBeltpack(1, 'volumeLock', true), /no beltpack volumeLock/);
+      const limiter = profile.properties(d).find((p) => p.id === 'beltpackLimiter').value.options;
+      assert.ok(!limiter.includes('Off'));
+      const preGain = profile.properties(d).find((p) => p.id === 'beltpackPreGain').value.options;
+      assert.equal(preGain.at(-1), '+12 dB');
+    },
+    { ...defaultState(), id: 'M2T-X', version: '1.9.00' },
+  ));
+
+test('IR sync: each action is rxir(ch)=n, waits out the busy reply, and a failure is a 409 with the reason', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit, seen } = stubEmit();
+    const options = profile.properties(d).find((p) => p.id === 'irSync').value.options;
+    assert.deepEqual(options, ['—', 'Send frequency', 'Send all', 'Get frequency', 'Get all', 'Send key']);
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 2, value: 'Get all' }, emit);
+    assert.ok(fake.log.includes('rxir(2)=3'));
+    assert.ok(fake.log.filter((l) => l === 'irok?').length >= 2, 'asked until the transfer finished');
+    assert.equal(seen.get(X('beltpackName')).channels[2], 'FROM PACK', 'the beltpack settings come back');
+    assert.match(seen.get(X('irSyncResult')).channels[2], /^Get all: done \d\d:\d\d$/);
+    assert.equal(seen.get(X('irSync')).channels[2], '—');
+
+    fake.irFails = true;
+    await assert.rejects(profile.apply(d, { propertyId: 'irSync', channelIndex: 1, value: 'Send all' }, emit), (e) => e instanceof HttpError && e.status === 409);
+    assert.match(seen.get(X('irSyncResult')).channels[1], /^Send all: failed/);
+
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 1, value: 'Send key' }, emit);
+    assert.ok(fake.log.includes('irsendkey'));
+  }));
+
+test('encryption: key type, create and wipe; Universal has no key to act on', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit, seen } = stubEmit();
+    await assert.rejects(profile.apply(d, { propertyId: 'keyAction', value: 'Create key' }, emit), (e) => e.status === 409 && /Universal/.test(e.message));
+    await profile.apply(d, { propertyId: 'keyType', value: 'Standard' }, emit);
+    assert.equal(fake.state.frame.keyPolicy, 1);
+    assert.equal(seen.get(X('keyStatus')), 'No key: create one');
+    await profile.apply(d, { propertyId: 'keyAction', value: 'Create key' }, emit);
+    assert.equal(seen.get(X('keyStatus')), 'Key stored');
+    assert.match(seen.get(X('keyResult')), /^Create key: done/);
+    await profile.apply(d, { propertyId: 'keyAction', value: 'Wipe key' }, emit);
+    assert.equal(fake.state.frame.rxHasKey, false);
+    assert.ok(fake.log.filter((l) => l === 'kpolicy=1').length === 2, 'wiping resends the key type');
+    await profile.apply(d, { propertyId: 'keyType', value: 'Volatile' }, emit);
+    await profile.apply(d, { propertyId: 'keyAction', value: 'Create key' }, emit);
+    assert.equal(seen.get(X('keyStatus')), 'Key held until power-off');
+  }));
+
+test('a scan a receiver sent by IR is read in pages of 500 over the block, once per new scan', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const geo = d.irScan;
+    assert.deepEqual(geo, { command: 'scandata2', startKhz: 469_100, stepKhz: 100, points: 1463 });
+    const first = await d.readIrScan();
+    assert.equal(first.levels.length, 1463);
+    assert.deepEqual(fake.log.filter((l) => l.startsWith('scandata2')), ['scandata2(0,500)? $', 'scandata2(500,500)? $', 'scandata2(1000,463)? $']);
+    // channel 1 sits at 518.5 MHz: point (518500 - 469100) / 100
+    assert.ok(m2t.scanLevelDbm(first.levels[494]) > -70, 'a carrier at the channel frequency');
+    const reads = fake.log.length;
+    await d.readIrScan();
+    assert.equal(fake.log.filter((l, i) => i >= reads && l.startsWith('scandata2')).length, 0, 'the same scan is not read twice');
+    fake.state.frame.scanCounter = 255;
+    await d.readBack();
+    assert.equal(await d.readIrScan(), null, 'no scan held');
+    const { emit, seen } = stubEmit();
+    profile.reportAll(d, emit);
+    assert.equal(seen.get(X('irScanStatus')), 'No scan received');
+  }));
+
+test('before firmware 2.2.13 a received scan is read with scandata over A1B1', () => {
+  assert.deepEqual(m2t.irScanOf('B1C1', '2.2.10'), { command: 'scandata', startKhz: 469_100, stepKhz: 100, points: 1463 });
+  assert.deepEqual(m2t.irScanOf('B1C1', '2.2.13'), { command: 'scandata2', startKhz: 536_600, stepKhz: 100, points: 1556 });
+});

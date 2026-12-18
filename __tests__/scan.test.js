@@ -110,3 +110,33 @@ test('the scan view opens at once, but sweeps only through the card\'s connectio
   await assert.rejects(lone.startSweep(() => {}), (e) => e.status === 503 && /not connected/.test(e.message));
   assert.ok(Date.now() - started >= 14_000);
 });
+
+test('the M2T shows the scan a receiver sent it: no permission needed, nothing started on the unit', async () => {
+  const { profileForModel, simId } = await import('../adapter.js');
+  const m2tProfile = profileForModel('M2T');
+  const dev = { id: simId(m2tProfile), product: m2tProfile.product, config: {} };
+  const monitor = createMonitoringAdapter(dev, {});
+  monitor.onState = () => {};
+  monitor.onWarnings = () => {};
+  await monitor.open();
+  const spectrum = createSpectrumAnalyzerAdapter(dev, {});
+  const warnings = [];
+  spectrum.onWarnings = (w) => warnings.push(w);
+  try {
+    const opened = await spectrum.open();
+    assert.equal(opened.capabilities.minFrequencyHz, 469_100_000);
+    const traces = [];
+    await spectrum.startSweep((t) => traces.push(t));
+    for (let i = 0; i < 100 && traces.length < 1; i++) await delay(50);
+    assert.equal(traces[0].length, 1463);
+    assert.ok(!getSimulator('m2t').log.some((l) => /^scan=|^scaninit/.test(l)), 'nothing started on the unit');
+    // with no scan held, the view says so instead of drawing one
+    getSimulator('m2t').state.frame.scanCounter = 255;
+    for (let i = 0; i < 100 && !warnings.at(-1)?.some((w) => w.id === 'no-scan'); i++) await delay(50);
+    assert.match(warnings.at(-1).find((w) => w.id === 'no-scan').message, /Sync Scan/);
+    await spectrum.stopSweep();
+  } finally {
+    await spectrum.close();
+    await monitor.close();
+  }
+});

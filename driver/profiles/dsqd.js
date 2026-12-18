@@ -295,9 +295,7 @@ export default {
 
   /** The unit's spectrum scan: the whole band at a fixed step, read as dBm. */
   scan: {
-    startKhz: dsqd.SCAN.startKhz,
-    stepKhz: dsqd.SCAN.stepKhz,
-    points: dsqd.SCAN.points,
+    geometry: () => ({ startKhz: dsqd.SCAN.startKhz, stepKhz: dsqd.SCAN.stepKhz, points: dsqd.SCAN.points }),
     sweepTimeMs: 4000,
     start: (d) => d.startScan(),
     stop: (d) => d.stopScan(),

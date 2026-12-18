@@ -183,13 +183,73 @@ export const TRIM = Object.freeze({ min: -5, max: 5 });
 export const PHASE = Object.freeze(['Normal', 'Inverted']);
 export const KEY_POLICY = Object.freeze(['Volatile', 'Standard', 'Shared', 'Universal']);
 
-/** Beltpack settings (reported only). */
+/**
+ * Beltpack settings: what the unit sends a channel's beltpack by IR ("Send all").
+ * Each is written per channel, `name(ch)=value`; the mix volumes per side, `rxaudvol(ch,side)=value`.
+ */
 export const MIX_MODE = Object.freeze(['Stereo', 'Mono Ch 1', 'Mono Ch 2', 'Mono 1+2', 'Custom', 'Swap L/R']);
 export const BATTERY_TYPE = Object.freeze(['Rechargeable', 'Lithium']);
-/** Pre-gain arrives in 3 dB steps, -2..+6. */
+export const METER_MODE = Object.freeze(['Pre-mix', 'Post-mix']);
+export const HF_CORNER = Object.freeze(['5 kHz', '7 kHz']);
+export const HF_GAIN = Object.freeze(['+0 dB', '+3 dB', '+6 dB', '+9 dB']);
+export const BP_LCD_TIMEOUT = Object.freeze(['Always on', '30 seconds', '5 seconds']);
+export const LED_MODE = Object.freeze(['On', 'Off', 'Always off']);
+export const TAPER = Object.freeze(['Log', 'Linear']);
+export const EARPIECE = Object.freeze(['Stereo', 'Mono']);
+export const PERCENT = Object.freeze({ min: 0, max: 100 });
+export const BALANCE = Object.freeze({ min: -100, max: 100 });
+/** Pre-gain arrives in 3 dB steps, -2..+6 (to +4 before firmware 2.0.01). */
 export const preGainDb = (raw) => raw * 3;
-/** Limiter threshold: -1 = off, 0..6 = 0..-18 dBFS. */
+export const preGainLabel = (raw) => `${raw > 0 ? '+' : ''}${raw * 3} dB`;
+export const preGainOptions = (firmware) => (atLeast(firmware, '2.0.01') ? [-2, -1, 0, 1, 2, 3, 4, 5, 6] : [-2, -1, 0, 1, 2, 3, 4]).map(preGainLabel);
+export const preGainFromLabel = (label) => Math.round(Number.parseInt(String(label).replace(/[^-0-9]/g, ''), 10) / 3);
+/** Limiter threshold: -1 = off, 0..6 = 0..-18 dBFS. Off exists from firmware 2.0.01. */
 export const limiterLabel = (raw) => (raw < 0 ? 'Off' : `${raw === 0 ? '0' : -3 * raw} dBFS`);
+export const limiterOptions = (firmware) => [...(atLeast(firmware, '2.0.01') ? [-1] : []), 0, 1, 2, 3, 4, 5, 6].map(limiterLabel);
+export const limiterFromLabel = (label) => (label === 'Off' ? -1 : Math.round(-Number.parseInt(label, 10) / 3));
+
+export const BELTPACK_COMMANDS = Object.freeze({
+  name: 'rxname',
+  useTxName: 'rxusetxname',
+  panelLock: 'rxfplock',
+  mixMode: 'rxmixmode',
+  meterMode: 'rxmetmode',
+  preGain: 'rxpregain',
+  limiter: 'rxaflim',
+  width: 'rxafwidth',
+  balance: 'rxafbal',
+  hfCorner: 'rxafbstfreq',
+  hfGain: 'rxafbstgain',
+  batteryType: 'rxbatttype',
+  lcdTimeout: 'rxlcdbltime',
+  volumeLock: 'rxvollock',
+  masterVolume: 'rxvolmaster',
+  taperLinear: 'rxvoltaper',
+  ledMode: 'rxleddark',
+  batteryAlert: 'rxbattalert',
+  earpieceMono: 'rxeartype',
+});
+export const MIX_VOLUME_COMMAND = 'rxaudvol';
+
+/** IR transfers with a beltpack, per channel: `rxir(ch)=n`. Send key is unit-wide. */
+export const IR_ACTIONS = Object.freeze({ 'Send frequency': 0, 'Send all': 1, 'Get frequency': 2, 'Get all': 3, 'Send key': 'irsendkey' });
+
+/** Front panel LCD brightness, `fplcdbl=n`. */
+export const LCD_BRIGHTNESS = Object.freeze(['25%', '50%', '75%', '100%']);
+
+/**
+ * A scan a receiver sent the unit by IR. The page's scan counter changes when
+ * one arrives (255 = none); the levels are read in pages of up to 500 points,
+ * `scandata2(offset,count)` over the transmitter's block (`scandata` over A1B1
+ * before firmware 2.2.13), one byte per 100 kHz point from 1 MHz below the
+ * block. dBm = byte / 4 - 107.
+ */
+export const IR_SCAN_PAGE = 500;
+export const irScanOf = (block, firmware) => {
+  const b = atLeast(firmware, '2.2.13') ? BLOCKS[block] ?? BLOCKS.A1B1 : BLOCKS.A1B1;
+  return { command: atLeast(firmware, '2.2.13') ? 'scandata2' : 'scandata', startKhz: b.startKhz - 1000, stepKhz: 100, points: (b.widthKhz + 2000) / 100 };
+};
+export const scanLevelDbm = (byte) => byte / 4 - 107;
 
 // ---------------------------------------------------------------------------
 // Parsing
@@ -349,6 +409,9 @@ export const INPUT_COMMANDS = Object.freeze({
 
 export const FRAME_COMMANDS = Object.freeze({
   description: 'desc',
+  panelLock: 'fplock',
+  lcdBrightness: 'fplcdbl',
+  keyPolicy: 'kpolicy',
 });
 
 export const POLLS = Object.freeze({ poll2: 'poll2', poll: 'poll' });
