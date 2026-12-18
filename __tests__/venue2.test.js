@@ -412,7 +412,7 @@ test('every property binds a declared state key; layout binds are declared', () 
     const root = n.bind.startsWith('x.') ? n.bind : n.bind.split('.')[0];
     assert.ok(declared.has(root), n.bind);
   }
-  assert.deepEqual(Object.keys(SAMPLES).sort(), profile.properties().map((p) => p.id).sort(), 'every property is exercised below');
+  assert.deepEqual(Object.keys(SAMPLES).sort(), profile.properties().filter((p) => p.access !== 'readOnly').map((p) => p.id).sort(), 'every property is exercised below');
   assert.equal(profile.manifest.product.model.id, 'venue2');
   assert.equal(profile.manifest.product.traits.channelCount, 6);
 });
@@ -461,3 +461,18 @@ test('modes 3, 6 and 7 name the systems they work with; the card cell keeps the 
   assert.equal(v2.compatCode('Mode 6 (Shure UHF-R)'), 6);
   assert.deepEqual([3, 6, 7].map((c) => shortMode(v2.compatLabel(c))), ['Mode 3', 'Mode 6', 'Mode 7']);
 });
+
+test('group tuning: the entry a channel is on shows as U-02, and picking one tunes the channel', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const state = {};
+    const emit = (k, v) => (state[k] = v);
+    await profile.apply(d, { propertyId: 'groupTuning', channelIndex: 1, value: 'U' }, emit);
+    const list = profile.properties(d).find((p) => p.id === 'groupEntryU');
+    assert.deepEqual(list.value.options, ['01 · 614.400 MHz', '02 · 615.000 MHz']);
+    assert.ok(!profile.properties(d).some((p) => p.id === 'groupEntryV'), 'an empty group offers no list');
+    await profile.apply(d, { propertyId: 'groupEntryU', channelIndex: 1, value: '02 · 615.000 MHz' }, emit);
+    assert.equal(state.frequency.channels[1], 615);
+    assert.equal(state[X('groupChannel')].channels[1], 'U-02');
+    assert.equal(state[X('groupEntry')].channels[1], '02 · 615.000 MHz');
+  }));

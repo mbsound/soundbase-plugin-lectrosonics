@@ -322,9 +322,10 @@ export default {
       devProp('deviceName', 'Unit description', { type: 'string', maxLength: op.DESC_MAX }, 'deviceName'),
       chProp('channelName', 'Receiver name', { type: 'string', maxLength: op.NAME_MAX }, 'channelName'),
       chProp('frequency', 'Frequency', { type: 'number', min: op.TUNING_LIMITS.minKhz / 1000, max: op.TUNING_LIMITS.maxKhz / 1000, step: 0.025, unit: 'MHz' }, 'frequency'),
+      // Group tuning, then its list, first in the section so the two always share a row
+      ...groupProps,
       chProp('powered', 'Module powered (both channels of the slot)', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
       chProp('mode', 'Compatibility mode', { type: 'enum', options: [...op.COMPAT_LABELS] }, X('mode'), { group: 'receiver' }),
-      ...groupProps,
       chProp('pilotSquelchBypass', 'Pilot squelch bypass', { type: 'boolean' }, X('pilotSquelchBypass'), { group: 'receiver' }),
       chProp('audioLevel', 'Audio output level', { type: 'number', min: op.AUDIO_LEVEL.min, max: op.AUDIO_LEVEL.max, step: 1, unit: 'dBu' }, X('audioLevel'), { group: 'audio' }),
       chProp('smartNr', 'Smart noise reduction', { type: 'enum', options: [...op.SMART_NR] }, X('smartNr'), { group: 'audio' }),

@@ -1107,6 +1107,17 @@
           },
           {
             "type": "value",
+            "bind": "x.lectrosonics.groupChannel",
+            "label": "Group entry",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.groupChannel",
+              "notEquals": ""
+            }
+          },
+          {
+            "type": "value",
             "bind": "x.lectrosonics.diversityMode",
             "label": "Diversity",
             "format": "text",

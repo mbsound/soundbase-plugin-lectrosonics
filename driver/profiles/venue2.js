@@ -115,6 +115,31 @@ export function reportFd(emit, fd) {
   emit(X('antennaPower'), v2.ANTENNA_POWER[fd.antennaPower] ?? String(fd.antennaPower));
 }
 
+/**
+ * Group tuning: groups U-X are lists of up to 32 frequencies stored in the
+ * unit. The card shows the entry a channel is on, "U-03", or "U --" when its
+ * frequency is not in the group.
+ */
+const GROUP_LETTERS = v2.GROUP_TUNING.slice(1);
+const groupOf = (ug, r) => (r && r.groupTuning > 0 ? ug?.[r.groupTuning - 1] ?? null : null);
+const entryLabel = (n, khz) => `${String(n).padStart(2, '0')} · ${(khz / 1000).toFixed(3)} MHz`;
+const groupEntries = (group) => (group?.frequencies ?? []).map((khz, i) => entryLabel(i + 1, khz));
+
+export function reportGroups(emit, rx, ug) {
+  if (!rx) return;
+  emit(X('groupChannel'), perChannel(rx, (r) => {
+    if (!r.groupTuning) return '';
+    const letter = v2.GROUP_TUNING[r.groupTuning] ?? '?';
+    const at = groupOf(ug, r)?.frequencies.indexOf(r.frequencyKhz) ?? -1;
+    return at >= 0 ? `${letter}-${String(at + 1).padStart(2, '0')}` : `${letter} --`;
+  }));
+  emit(X('groupEntry'), perChannel(rx, (r) => {
+    const g = groupOf(ug, r);
+    const at = g?.frequencies.indexOf(r.frequencyKhz) ?? -1;
+    return at >= 0 ? entryLabel(at + 1, r.frequencyKhz) : '';
+  }));
+}
+
 const reportModules = (emit, modules) => emit(X('moduleHardware'), perChannel(modules, (m) => m));
 
 /** Report whatever the read-back of a write carried, from the device's latest pages. */
@@ -123,6 +148,7 @@ function reportEvents(emit, d, events) {
   const { fast, rx, tx, fd } = d.state;
   if (events.fast) reportFast(emit, fast);
   if (events.rx) reportRx(emit, rx, fast);
+  if (events.rx || events.ug) reportGroups(emit, rx, d.state.ug);
   if (events.tx || events.rx) if (tx) reportTx(emit, tx, rx, fast);
   if (events.fd) reportFd(emit, fd);
 }
@@ -141,6 +167,8 @@ const CHANNEL_KEYS = ['modeShort',
   'smartNr',
   'phase',
   'groupTuning',
+  'groupChannel',
+  'groupEntry',
   'talkback',
   'talkbackActive',
   'antenna',
@@ -190,6 +218,7 @@ const PRODUCT = {
       { type: 'value', bind: X('audioLevel'), label: 'Output level', unit: 'dBu', format: 'integer', region: 'detail' },
       { type: 'value', bind: X('smartNr'), label: 'SmartNR', format: 'text', region: 'detail' },
       { type: 'value', bind: X('groupTuning'), label: 'Group', format: 'text', region: 'detail' },
+      { type: 'value', bind: X('groupChannel'), label: 'Group entry', format: 'text', region: 'detail', visibleWhen: { bind: X('groupChannel'), notEquals: '' } },
       { type: 'value', bind: X('diversityMode'), label: 'Diversity', format: 'text', region: 'detail' },
       { type: 'indicator', bind: X('pilotTone'), label: 'Pilot tone', tone: 'success', region: 'detail' },
       { type: 'indicator', bind: X('squelchBypass'), label: 'Pilot squelch bypass', tone: 'warning', region: 'detail' },
@@ -230,8 +259,10 @@ export default {
 
   subscribe(d, emit) {
     d.on('fast', (fast) => reportFast(emit, fast));
+    d.on('ug', (ug) => reportGroups(emit, d.state.rx, ug));
     d.on('rx', (rx) => {
       reportRx(emit, rx, d.state.fast);
+      reportGroups(emit, rx, d.state.ug);
       if (d.state.tx) reportTx(emit, d.state.tx, rx, d.state.fast);
     });
     d.on('tx', (tx) => reportTx(emit, tx, d.state.rx, d.state.fast));
@@ -243,6 +274,7 @@ export default {
     const { fast, rx, tx, fd, modules } = d.state;
     if (fast) reportFast(emit, fast);
     if (rx) reportRx(emit, rx, fast);
+    reportGroups(emit, rx, d.state.ug);
     if (tx) reportTx(emit, tx, rx, fast);
     if (fd) reportFd(emit, fd);
     if (modules) reportModules(emit, modules);
@@ -261,11 +293,31 @@ export default {
       chProp('channelName', 'Receiver name', { type: 'string', maxLength: v2.NAME_MAX }, 'channelName'),
       chProp('frequency', 'Frequency', { type: 'number', min: span.minKhz / 1000, max: span.maxKhz / 1000, step: span.stepKhz / 1000, unit: 'MHz' }, 'frequency'),
       chProp('mute', 'Mute output', { type: 'boolean' }, 'mute'),
+      // after Mute output, so it sits under Frequency in the two-column dialog
+      {
+        id: 'groupPreset',
+        scope: 'channel',
+        access: 'readOnly',
+        label: 'Group preset',
+        stateBinding: { key: X('groupChannel') },
+        value: { type: 'string' },
+        visibleWhen: { property: 'groupTuning', in: GROUP_LETTERS },
+      },
+      // Group tuning, then its list, first in the section so the two always share a row
+      chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...v2.GROUP_TUNING] }, X('groupTuning'), { group: 'receiver' }),
+      ...(d?.state?.ug ?? [])
+        .map((g, i) => ({ g, letter: v2.GROUP_TUNING[i + 1] }))
+        .filter(({ g }) => g.frequencies.length > 0)
+        .map(({ g, letter }) =>
+          chProp(`groupEntry${letter}`, `Group ${letter}${g.name && g.name !== letter ? ` (${g.name})` : ''} frequency`, { type: 'enum', options: groupEntries(g) }, X('groupEntry'), {
+            group: 'receiver',
+            visibleWhen: { property: 'groupTuning', in: [letter] },
+          }),
+        ),
       chProp('powered', 'Module powered', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
       chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'receiver' }),
       chProp('diversityMode', 'Diversity (slot pair)', { type: 'enum', options: [...v2.DIVERSITY] }, X('diversityMode'), { group: 'receiver' }),
       chProp('squelchBypass', 'Pilot tone squelch bypass', { type: 'boolean' }, X('squelchBypass'), { group: 'receiver' }),
-      chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...v2.GROUP_TUNING] }, X('groupTuning'), { group: 'receiver' }),
       chProp('talkback', 'Talkback', { type: 'boolean' }, X('talkback'), { group: 'receiver' }),
       chProp('audioLevel', 'Main audio level', { type: 'number', min: v2.AUDIO_LEVEL.min, max: v2.AUDIO_LEVEL.max, step: 1, unit: 'dBu' }, X('audioLevel'), { group: 'audio' }),
       chProp('smartNr', 'Smart noise reduction', { type: 'enum', options: [...v2.SMART_NR] }, X('smartNr'), { group: 'audio' }),
@@ -292,6 +344,15 @@ export default {
       case 'frequency': {
         const ch = v.channel();
         return report(await d.setFrequency(ch, v.num() * 1000));
+      }
+      case 'groupEntryU':
+      case 'groupEntryV':
+      case 'groupEntryW':
+      case 'groupEntryX': {
+        const ch = v.channel();
+        const g = d.state.ug?.[v2.GROUP_TUNING.indexOf(command.propertyId.slice(-1)) - 1];
+        const khz = g?.frequencies[v.option(groupEntries(g))];
+        return report(await d.setFrequency(ch, khz));
       }
       case 'mute': {
         const ch = v.channel();

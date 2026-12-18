@@ -372,9 +372,7 @@ export default {
         value: { type: 'string' },
         visibleWhen: { property: 'groupTuning', in: dsqd.GROUP_TUNING.slice(1) },
       },
-      chProp('powered', 'Receiver powered', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
-      chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'receiver' }),
-      // Group tuning, then its list, so the two share a row
+      // Group tuning, then its list, first in the section so the two always share a row
       chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...dsqd.GROUP_TUNING] }, X('groupTuning'), { group: 'receiver' }),
       // one list per group, shown while that group is selected; a group with no entries offers none
       ...(d?.state?.ug ?? [])
@@ -386,6 +384,8 @@ export default {
             visibleWhen: { property: 'groupTuning', in: [letter] },
           }),
         ),
+      chProp('powered', 'Receiver powered', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
+      chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'receiver' }),
       chProp('diversityMode', 'Diversity (sets both channels of the pair)', { type: 'enum', options: [...dsqd.diversityModes(d?.identity?.hardware)] }, X('diversityMode'), { group: 'receiver' }),
       // set here only in a hybrid mode; a digital transmitter is set on the transmitter itself
       chProp('batteryType', 'Transmitter battery type', { type: 'enum', options: [...dsqd.BATTERY_TYPES] }, X('batteryType'), {

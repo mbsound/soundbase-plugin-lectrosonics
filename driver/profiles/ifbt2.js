@@ -310,10 +310,7 @@ export default {
       chProp('mute', 'Mute audio', { type: 'boolean' }, 'mute'),
       // after Mute audio, so it sits under Frequency in the two-column dialog
       { ...readOnly('groupPreset', 'Group preset', X('groupChannel'), { type: 'string' }), scope: 'channel', visibleWhen: { property: 'groupTuning', in: GROUP_LETTERS } },
-      chProp('rfEnabled', 'RF on', { type: 'boolean' }, X('rfEnabled'), { group: 'transmitter' }),
-      chProp('rfPower', 'RF power', { type: 'enum', options: power }, X('rfPower'), { group: 'transmitter' }),
-      chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'transmitter' }),
-      // Group tuning, then its list, so the two share a row
+      // Group tuning, then its list, first in the section so the two always share a row
       chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...ifbt2.GROUP_TUNING] }, X('groupTuning'), { group: 'transmitter' }),
       ...(d?.state?.ug ?? [])
         .map((g, i) => ({ g, letter: ifbt2.GROUP_TUNING[i + 1] }))
@@ -324,6 +321,9 @@ export default {
             visibleWhen: { property: 'groupTuning', in: [letter] },
           }),
         ),
+      chProp('rfEnabled', 'RF on', { type: 'boolean' }, X('rfEnabled'), { group: 'transmitter' }),
+      chProp('rfPower', 'RF power', { type: 'enum', options: power }, X('rfPower'), { group: 'transmitter' }),
+      chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'transmitter' }),
       chProp('secondPilotBlock', 'Use the second pilot block (where two blocks overlap)', { type: 'boolean' }, X('secondPilotBlock'), { group: 'transmitter', visibleWhen: { property: 'receiverType', in: ['Other'] } }),
       chProp('inputType', 'Audio input', { type: 'enum', options: [...ifbt2.INPUT_TYPES] }, X('inputType'), { group: 'audio' }),
       chProp('inputTrim', 'Input trim', { type: 'number', min: ifbt2.TRIM.min, max: ifbt2.TRIM.max, step: 1, unit: 'dB' }, X('inputTrim'), { group: 'audio' }),
