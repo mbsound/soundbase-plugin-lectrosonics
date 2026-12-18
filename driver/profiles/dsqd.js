@@ -101,6 +101,7 @@ export function reportRx(emit, rx, hardware) {
   emit(X('phase'), perChannel(rx, (r) => (r.phaseInverted ? 'Inverted' : 'Normal')));
   emit(X('groupTuning'), perChannel(rx, (r) => dsqd.GROUP_TUNING[r.groupTuning] ?? String(r.groupTuning)));
   emit(X('talkback'), perChannel(rx, (r) => r.talkback));
+  emit(X('talkbackOutput'), perChannel(rx, (r) => outputLabel(r.talkbackOutput)));
 }
 
 export function reportTx(emit, tx, rx, fast) {
@@ -147,9 +148,28 @@ export function reportGroups(emit, rx, ug) {
   }));
 }
 
+/** Talkback leaves on another channel's output: "Ch 1" .. "Ch 4". */
+const outputLabel = (n) => `Ch ${n}`;
+const outputChoices = (ch) => Array.from({ length: dsqd.CHANNELS }, (_, i) => i + 1).filter((n) => n !== ch).map(outputLabel);
+
+/**
+ * Why channel `ch` cannot take talkback, or null. In frequency diversity a
+ * pair's first channel can send its talkback out on the second channel; that
+ * output then carries it, and the second channel's own talkback is off.
+ */
+function talkbackBlocked(rx, ch) {
+  const r = rx[ch - 1];
+  if (!dsqd.talkbackAvailable(r.compat)) return `channel ${ch} is in ${dsqd.compatLabel(r.compat)}, which carries no talkback`;
+  const lead = rx[dsqd.pairLeader(ch) - 1];
+  if (dsqd.pairLeader(ch) !== ch && lead.diversity === dsqd.DIVERSITY_FREQUENCY && lead.talkback && lead.talkbackOutput === ch) {
+    return `channel ${ch} carries the talkback of channel ${dsqd.pairLeader(ch)}`;
+  }
+  return null;
+}
+
 const reportTt = (emit, tt) => emit(X('testTone'), perChannel(tt, (on) => on));
 
-const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'batteryType', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
+const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'batteryType', 'talkbackOutput', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
 
 const PRODUCT = {
   deviceTypeId: productId(KEY),
@@ -187,6 +207,7 @@ const PRODUCT = {
       { type: 'value', bind: X('smartNr'), label: 'SmartNR', format: 'text', region: 'detail' },
       { type: 'value', bind: X('groupTuning'), label: 'Group', format: 'text', region: 'detail' },
       { type: 'indicator', bind: X('talkbackActive'), label: 'Talkback', tone: 'warning', region: 'detail' },
+      { type: 'value', bind: X('talkbackOutput'), label: 'Talkback output', format: 'text', region: 'detail', visibleWhen: { bind: X('talkback') } },
       { type: 'indicator', bind: X('testTone'), label: 'Test tone', tone: 'warning', region: 'detail' },
       { type: 'indicator', bind: X('scanning'), label: 'Scanning', tone: 'warning', region: 'detail' },
     ],
@@ -233,6 +254,7 @@ export default {
 
   propertyGroups: [
     { id: 'receiver', label: 'Receiver' },
+    { id: 'talkback', label: 'Talkback' },
     { id: 'audio', label: 'Audio' },
   ],
 
@@ -272,6 +294,18 @@ export default {
         group: 'receiver',
         visibleWhen: { property: 'mode', in: dsqd.COMPAT_MODES.filter((m) => dsqd.isHybrid(m.code)).map((m) => m.label) },
       }),
+      // Enable, then the output it leaves on, so the two share a row
+      chProp('talkback', 'Talkback', { type: 'boolean' }, X('talkback'), {
+        group: 'talkback',
+        visibleWhen: { property: 'mode', in: dsqd.COMPAT_MODES.filter((m) => dsqd.talkbackAvailable(m.code)).map((m) => m.label) },
+      }),
+      ...Array.from({ length: dsqd.CHANNELS }, (_, i) =>
+        chProp('talkbackOutput', 'Talkback output channel', { type: 'enum', options: outputChoices(i + 1) }, X('talkbackOutput'), {
+          group: 'talkback',
+          channelIndex: i + 1,
+          visibleWhen: { property: 'talkback', in: [true] },
+        }),
+      ),
       chProp('audioLevel', 'Audio output level', { type: 'number', min: dsqd.AUDIO_LEVEL.min, max: dsqd.AUDIO_LEVEL.max, step: 1, unit: 'dB' }, X('audioLevel'), { group: 'audio' }),
       chProp('smartNr', 'Smart noise reduction', { type: 'enum', options: [...dsqd.SMART_NR] }, X('smartNr'), { group: 'audio' }),
       chProp('phase', 'Audio phase', { type: 'enum', options: ['Normal', 'Inverted'] }, X('phase'), { group: 'audio' }),
@@ -348,6 +382,19 @@ export default {
         const tx = await d.setChannel(ch, 'txBatteryType', type);
         if (tx) reportTx(emit, tx, d.state.rx, d.state.fast);
         return undefined;
+      }
+      case 'talkback': {
+        const ch = v.channel();
+        const on = v.bool();
+        if (!d.state.rx && !(await d.poll('pollrx'))) throw new Error('the DSQD did not answer pollrx; nothing was changed');
+        const why = on ? talkbackBlocked(d.state.rx, ch) : null;
+        if (why) throw new HttpError(409, 'not_offered', `talkback cannot be turned on: ${why}`);
+        return showRx(await d.setArray(ch, 'talkback', on));
+      }
+      case 'talkbackOutput': {
+        const ch = v.channel();
+        const out = Number(outputChoices(ch)[v.option(outputChoices(ch))].slice(3));
+        return showRx(await d.setArray(ch, 'talkbackOutput', out));
       }
       case 'testTone': {
         const ch = v.channel();

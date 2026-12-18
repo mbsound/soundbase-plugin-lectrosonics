@@ -307,3 +307,44 @@ test('battery type: set on the receiver in a hybrid mode, shown from the transmi
     await assert.rejects(profile.apply(d, { propertyId: 'batteryType', channelIndex: 3, value: 'NiCad' }, emit), (e) => e.status === 400);
   });
 });
+
+test('talkback: enable and output channel, in the modes that carry it', async () => {
+  const { default: profile } = await import('../driver/profiles/dsqd.js');
+  const state = defaultState();
+  state.channels[1].rx.compat = 1; // channel 2 in Duet: no talkback
+  await withUnit(async (d, fake) => {
+    await d.open();
+    const props = profile.properties(d);
+    const out1 = props.find((p) => p.id === 'talkbackOutput' && p.channelIndex === 1);
+    assert.deepEqual(out1.value.options, ['Ch 2', 'Ch 3', 'Ch 4'], 'any channel but its own');
+    assert.deepEqual(out1.visibleWhen, { property: 'talkback', in: [true] });
+    assert.ok(!props.find((p) => p.id === 'talkback').visibleWhen.in.some((m) => /Duet/.test(m)), 'not offered in Duet');
+    const seen = new Map();
+    const emit = (k, v) => seen.set(k, v);
+    await profile.apply(d, { propertyId: 'talkback', channelIndex: 1, value: true }, emit);
+    assert.ok(fake.log.includes('rxtben(*)={1,0,0,0}'), 'all four channels at once');
+    await profile.apply(d, { propertyId: 'talkbackOutput', channelIndex: 1, value: 'Ch 4' }, emit);
+    assert.ok(fake.log.includes('rxtboutch(*)={4,3,4,1}'), 'the others keep their outputs');
+    assert.equal(seen.get('x.lectrosonics.talkbackOutput').channels[1], 'Ch 4');
+    await assert.rejects(profile.apply(d, { propertyId: 'talkback', channelIndex: 2, value: true }, emit), (e) => e.status === 409 && /carries no talkback/.test(e.message));
+    await assert.rejects(profile.apply(d, { propertyId: 'talkbackOutput', channelIndex: 1, value: 'Ch 1' }, emit), (e) => e.status === 400);
+  }, state);
+});
+
+test('talkback: in frequency diversity a channel carrying its partner\'s talkback cannot take its own', async () => {
+  const { default: profile } = await import('../driver/profiles/dsqd.js');
+  const state = defaultState();
+  for (const c of state.channels.slice(2)) c.rx.diversity = 2;
+  state.channels[2].rx.talkback = true;
+  state.channels[2].rx.talkbackOutput = 4;
+  await withUnit(async (d) => {
+    await d.open();
+    await assert.rejects(profile.apply(d, { propertyId: 'talkback', channelIndex: 4, value: true }, () => {}), (e) => e.status === 409 && /carries the talkback of channel 3/.test(e.message));
+    await profile.apply(d, { propertyId: 'talkback', channelIndex: 4, value: false }, () => {});
+  }, state);
+});
+
+test('the digital modes are D2, DCHX and HDM; hybrid and digital carry talkback, Duet does not', () => {
+  assert.deepEqual(dsqd.COMPAT_MODES.filter((m) => dsqd.isDigital(m.code)).map((m) => m.label), ['D2 (Digital)', 'DCHX Left', 'DCHX Right', 'HDM']);
+  assert.deepEqual(dsqd.COMPAT_MODES.filter((m) => !dsqd.talkbackAvailable(m.code)).map((m) => m.label), ['Duet Ch 1', 'Duet Ch 2']);
+});

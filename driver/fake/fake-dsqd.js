@@ -51,7 +51,7 @@ export function defaultState() {
         phaseInverted: false,
         mute: i === 3,
         talkback: false,
-        talkbackOutput: 1,
+        talkbackOutput: ((i + 1) % 4) + 1,
         groupTuning: i === 0 || i === 2 ? 1 : 0,
         name: d.name,
         compat: d.compat,
@@ -328,6 +328,11 @@ export class FakeDsqd extends FakeLecnet {
         return true;
       case 'rxtben':
         each((c, v) => (c.rx.talkback = num(v) === 1));
+        return true;
+      case 'rxtboutch':
+        // the output a channel's talkback leaves on, 1-4
+        if (values.some((v) => !(num(v) >= 1 && num(v) <= s.channels.length))) return false;
+        each((c, v) => (c.rx.talkbackOutput = num(v)));
         return true;
       case 'txbatt': {
         const types = values.map(num);

@@ -142,6 +142,8 @@ function currentRx(rx, key) {
       return rx.groupTuning;
     case 'talkback':
       return rx.talkback ? 1 : 0;
+    case 'talkbackOutput':
+      return rx.talkbackOutput;
     default:
       throw new LecnetError(`no current value for ${key}`);
   }

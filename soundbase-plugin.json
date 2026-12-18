@@ -240,6 +240,16 @@
             "region": "detail"
           },
           {
+            "type": "value",
+            "bind": "x.lectrosonics.talkbackOutput",
+            "label": "Talkback output",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.talkback"
+            }
+          },
+          {
             "type": "indicator",
             "bind": "x.lectrosonics.testTone",
             "label": "Test tone",
@@ -1891,6 +1901,11 @@
     },
     {
       "key": "x.lectrosonics.batteryType",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.talkbackOutput",
       "scope": "channel",
       "op": "merge"
     },

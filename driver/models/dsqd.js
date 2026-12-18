@@ -61,7 +61,10 @@ export const SMART_NR = Object.freeze(['Off', 'Normal', 'Full']);
  * is read from the voltage; in digital mode the transmitter reports its own.
  */
 export const BATTERY_TYPES = Object.freeze(['AA Alkaline', 'AA Lithium', '9V Alkaline', '9V Lithium', 'LB-50 Lithium']);
-export const isDigital = (code) => code === 0;
+/** The digital modes: D2, DCHX left and right, HDM. */
+export const isDigital = (code) => [0, 9, 10, 11].includes(code);
+/** Talkback is carried in the digital and hybrid modes (not in Duet). */
+export const talkbackAvailable = (code) => isDigital(code) || isHybrid(code);
 
 /**
  * Diversity modes, set for a pair of channels (1+2, 3+4) and held by the first
@@ -308,6 +311,7 @@ export const ARRAY_COMMANDS = Object.freeze({
   compat: 'rxmode',
   groupTuning: 'rxgrptun',
   talkback: 'rxtben',
+  talkbackOutput: 'rxtboutch',
   txStepKhz: 'txstepsize',
 });
 
