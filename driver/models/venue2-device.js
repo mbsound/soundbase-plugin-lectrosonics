@@ -192,19 +192,160 @@ export class Venue2Device extends LecnetDevice {
     return this.set(v2.CHANNEL_COMMANDS.frequencyIndex, ch, v2.khzToIndex(target, rx.block), 'pollrx');
   }
 
+  /** The tuning step of slot `ch`, 25 or 100 kHz; every slot is sent, the others with their current steps. */
+  async setStepSize(ch, stepKhz) {
+    await this.ensure('pollrx');
+    await this.ensure('polltx');
+    this.checkPresent(ch);
+    if (stepKhz !== 25 && stepKhz !== 100) throw new LecnetError(`a step of ${stepKhz} kHz does not exist`);
+    const steps = this.state.tx.map((t) => t.stepKhz);
+    steps[ch - 1] = stepKhz;
+    await this.send(`${v2.ARRAY_COMMANDS.stepSize}(*)={${steps.join(',')}}`);
+    await this.poll('polltx');
+    // the frequency stays on the new grid
+    return this.setFrequency(ch, this.state.rx[ch - 1].frequencyKhz);
+  }
+
+  /**
+   * The transmitter block of slot `ch`: one of the module block's narrow
+   * blocks for a narrowband transmitter, or the module block itself. The
+   * frequency is brought inside the range that leaves.
+   */
+  async setTxBlock(ch, block) {
+    await this.ensure('pollrx');
+    await this.ensure('polltx');
+    this.checkPresent(ch);
+    const rxBlock = this.state.rx[ch - 1].block;
+    if (block !== rxBlock && !v2.txBlocksFor(rxBlock).includes(block)) throw new LecnetError(`block ${block} is not inside module block ${rxBlock}`);
+    await this.send(`txblock(${ch})="${block}"`);
+    await this.poll('polltx');
+    return this.setFrequency(ch, this.state.rx[ch - 1].frequencyKhz);
+  }
+
+  /** Send slot `ch`'s frequency, mode and step to a transmitter held at the IR port. Resolves true once the unit has taken it. */
+  async irSend(ch, { timeoutMs = 10_000, gapMs = 200 } = {}) {
+    await this.ensure('pollrx');
+    await this.ensure('polltx');
+    this.checkPresent(ch);
+    const rx = this.state.rx[ch - 1];
+    const fast = this.state.fast[ch - 1];
+    const tx = this.state.tx[ch - 1];
+    return this.whilePaused(async () => {
+      // wait until the unit is free to send
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const busy = Number(String(await this.client.query('txsendset').catch(() => '0')).trim());
+        if (!busy) break;
+        if (Date.now() > deadline) return false;
+        await new Promise((r) => setTimeout(r, gapMs));
+      }
+      if (olderThan(this.identity?.firmware, '1.0.1')) {
+        await this.send(`txsendset(${ch})`);
+        return true;
+      }
+      const khz = fast?.scanning ? rx.frequencyStoredKhz : rx.frequencyKhz;
+      const stored = fast?.scanning ? rx.pilotBlockStored : rx.pilotBlock;
+      const text = v2.irSendText({
+        // the pilot block holding the frequency; a narrowband transmitter's own block
+        pilotBlock: v2.isNarrowband(rx.block, tx.block) ? String(tx.block) : v2.pilotBlockForKhz(khz, stored) ?? stored,
+        frequencyKhz: khz,
+        compat: rx.compat,
+        stepKhz: tx.stepKhz,
+      });
+      await this.send(`txsendset(${ch})="${text}"`);
+      return true;
+    });
+  }
+
+  /** Start slot `ch`'s battery timer again. */
+  async resetBatteryTimer(ch) {
+    this.checkPresent(ch);
+    await this.send(`txbtime(${ch})=0`);
+    return (await this.poll('pollrx'))?.events;
+  }
+
+  /** Rewrite user group `g` (1-4): its name and its frequencies, kHz. Resolves the read-back groups. */
+  async setUserGroup(g, { name, frequencies }) {
+    if (!(g >= 1 && g <= v2.UG_GROUPS)) throw new LecnetError(`group ${g} does not exist`);
+    if (name != null) {
+      const text = String(name).slice(0, v2.UG_NAME_BYTES);
+      if (UNQUOTABLE.test(text)) throw new LecnetError('a group name cannot contain quotes or backslashes');
+      await this.send(`usrgrpname(${g})="${text}"`);
+    }
+    if (frequencies) {
+      const out = Buffer.alloc(v2.UG_SLOTS * 2, 0xff);
+      frequencies.slice(0, v2.UG_SLOTS).forEach((khz, i) => out.writeUInt16BE(khz / v2.UG_STEP_KHZ, i * 2));
+      await this.send(`usrgrpfreq(${g})=$${out.toString('hex').toUpperCase()}`);
+    }
+    return (await this.poll('pollug'))?.events?.ug;
+  }
+
+  // --- scan ----------------------------------------------------------------------
+
+  /** Scan with slot `ch`'s module, clearing its stored scan first; it receives nothing until the scan stops. */
+  async startScan(ch) {
+    await this.ensure('pollrx');
+    this.checkPresent(ch);
+    this.scanBuffer = { slot: ch, levels: new Array(v2.scanGeometry(this.state.rx[ch - 1].block).points).fill(0) };
+    await this.send(`rxscaninit(${ch})=1`);
+    await this.send(`${v2.ARRAY_COMMANDS.scan}(*)={${Array.from({ length: v2.CHANNELS }, (_, i) => (i === ch - 1 ? 1 : 0)).join(',')}}`);
+  }
+
+  async stopScan() {
+    await this.send(`${v2.ARRAY_COMMANDS.scan}(*)={${new Array(v2.CHANNELS).fill(0).join(',')}}`);
+  }
+
+  /** The scan so far of slot `ch`: raw level bytes, one per point, filled in as the module sweeps. */
+  async readScan(ch) {
+    const geo = v2.scanGeometry(this.state.rx?.[ch - 1]?.block);
+    if (this.scanBuffer?.slot !== ch || this.scanBuffer.levels.length !== geo.points) this.scanBuffer = { slot: ch, levels: new Array(geo.points).fill(0) };
+    const hex = await this.client.page(`pollsd(${ch})`);
+    if (hex == null) throw new LecnetError(`the ${v2.MODEL} did not return its scan`);
+    const b = Buffer.from(hex, 'hex');
+    let at = v2.FAST_BYTES * v2.CHANNELS;
+    if (b.length < at + 2) throw new LecnetError(`the ${v2.MODEL} sent a scan page of ${b.length} bytes`);
+    let k = b.readInt16BE(at);
+    at += 2;
+    if (k < 0 || k >= geo.points) return this.scanBuffer.levels;
+    for (; at < b.length; at++) {
+      this.scanBuffer.levels[k] = b[at];
+      k = (k + 1) % geo.points;
+    }
+    return this.scanBuffer.levels;
+  }
+
   async setDescription(text) {
     const value = String(text ?? '').slice(0, v2.DESC_MAX);
     if (UNQUOTABLE.test(value)) throw new LecnetError('the description cannot contain quotes or backslashes');
     return this.set(v2.FRAME_COMMANDS.description, null, value, 'pollfd');
   }
 
-  /** A frame setting: panelLock (boolean) or antennaPower (0..3). Resolves the read-back events ({ fast, fd }). */
+  /** A frame setting: panelLock (boolean), antennaPower (0..3) or backlight (1..4). Resolves the read-back events ({ fast, fd }). */
   async setFrame(key, value) {
     const name = v2.FRAME_COMMANDS[key];
     if (!name || key === 'description') throw new LecnetError(`unknown setting ${key}`);
-    const v = key === 'panelLock' ? (value ? 1 : 0) : Math.max(0, Math.min(v2.ANTENNA_POWER.length - 1, Math.trunc(Number(value))));
+    const v =
+      key === 'panelLock'
+        ? value
+          ? 1
+          : 0
+        : key === 'backlight'
+          ? Math.max(1, Math.min(v2.BACKLIGHT.length, Math.trunc(Number(value))))
+          : Math.max(0, Math.min(v2.ANTENNA_POWER.length - 1, Math.trunc(Number(value))));
     return this.set(name, null, v, 'pollfd');
   }
+}
+
+/** True when dotted version `a` is older than `b`; an unknown version counts as current. */
+function olderThan(a, b) {
+  if (!a) return false;
+  const pa = String(a).split(/[^0-9]+/).filter(Boolean).map(Number);
+  const pb = String(b).split(/[^0-9]+/).filter(Boolean).map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d < 0;
+  }
+  return false;
 }
 
 /** Clamp to the range, then snap to the step grid counted from the block start. */
@@ -227,6 +368,11 @@ function encode(key, value) {
     case 'squelchBypass':
     case 'talkback':
       return value ? 1 : 0;
+    case 'talkbackOutput': {
+      const out = Math.trunc(Number(value));
+      if (!(out >= 1 && out <= v2.CHANNELS)) throw new LecnetError(`there is no output ${value}`);
+      return out - 1;
+    }
     case 'audioLevel':
       return Math.max(v2.AUDIO_LEVEL.min, Math.min(v2.AUDIO_LEVEL.max, Math.round(Number(value))));
     case 'smartNr':
@@ -257,6 +403,8 @@ function currentValue(key, rx, fast) {
       return rx.talkback ? 1 : 0;
     case 'pilotBlock':
       return Number((fast?.scanning ? rx.pilotBlockStored : rx.pilotBlock) || 0);
+    case 'talkbackOutput':
+      return rx.talkbackOutput - 1;
     default:
       throw new LecnetError(`no current value for ${key}`);
   }

@@ -140,3 +140,34 @@ test('the M2T shows the scan a receiver sent it: no permission needed, nothing s
     await monitor.close();
   }
 });
+
+test('Venue 2: a module scan needs permission, scans the chosen module, and stops with the sweep', async () => {
+  const { profileForModel, simId } = await import('../adapter.js');
+  const v2Profile = profileForModel('VRM2WB');
+  assert.ok(v2Profile, 'the Venue 2 profile');
+  const dev = { id: simId(v2Profile), product: v2Profile.product, config: {} };
+  const monitor = createMonitoringAdapter(dev, {});
+  monitor.onState = () => {};
+  monitor.onWarnings = () => {};
+  await monitor.open();
+  const spectrum = createSpectrumAnalyzerAdapter(dev, {});
+  spectrum.onWarnings = () => {};
+  try {
+    const opened = await spectrum.open();
+    // module 1 is on block C1: 613.4 to 692.1 MHz
+    assert.equal(opened.capabilities.minFrequencyHz, 613_400_000);
+    await assert.rejects(spectrum.startSweep(() => {}), (e) => e.status === 409);
+    await monitor.setProperty({ propertyId: 'allowScan', value: true });
+    const traces = [];
+    await spectrum.startSweep((t) => traces.push(t));
+    for (let i = 0; i < 100 && traces.length < 2; i++) await delay(50);
+    assert.equal(traces[0].length, 788);
+    const sim = getSimulator('venue2');
+    assert.equal(sim.state.slots[0].fast.scanning, true);
+    await spectrum.stopSweep();
+    assert.equal(sim.state.slots[0].fast.scanning, false);
+  } finally {
+    await spectrum.close();
+    await monitor.close();
+  }
+});

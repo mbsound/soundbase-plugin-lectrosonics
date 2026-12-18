@@ -388,6 +388,9 @@ export const CHANNEL_COMMANDS = Object.freeze({
 
 /** Set commands sent for all six slots at once, `name(*)={a,b,c,d,e,f}`. */
 export const ARRAY_COMMANDS = Object.freeze({
+  talkbackOutput: 'rxtboutch',
+  stepSize: 'txstepsize',
+  scan: 'rxscan',
   audioLevel: 'rxalevel',
   squelchBypass: 'rxsqbp',
   groupTuning: 'rxgrptun',
@@ -401,9 +404,63 @@ export const DIVERSITY_COMMAND = 'rxdivmode';
 
 export const FRAME_COMMANDS = Object.freeze({
   description: 'desc',
+  backlight: 'lcdbl',
   panelLock: 'lockstate',
   antennaPower: 'phantpwr',
 });
+
+/** LCD backlight, `lcdbl=n`: 1 (dimmest) .. 4 (brightest). */
+export const BACKLIGHT = Object.freeze(['25%', '50%', '75%', '100%']);
+/** Tuning step per slot, `txstepsize(*)={..}` in kHz; the page carries it with the transmitter settings. */
+export const STEP_SIZES = Object.freeze(['25 kHz', '100 kHz']);
+
+/** The narrow blocks a transmitter can use inside a module's block (a narrowband transmitter), `txblock(ch)="19"`. */
+export function txBlocksFor(rxBlock) {
+  const narrow = {
+    A1: ['470', '19', '20'],
+    B1: ['21', '22', '23', '606'],
+    C1: ['24', '25', '26', '606'],
+    D1: ['27', '28', '29'],
+    E1: ['30', '31', '32'],
+    F1: ['33', '34', '35'],
+    A2: ['20'],
+    B2: ['22', '23', '24', '606'],
+    C2: ['25', '26', '27'],
+  };
+  return narrow[rxBlock] ?? [];
+}
+
+/**
+ * IR send to a transmitter: `txsendset(ch)="irblk=B;channel=N;compat=C;tuning=S;#K"`,
+ * where B is the pilot block, N the frequency in 25 kHz steps from that
+ * block's start, C the mode's IR code, S 1 for 25 kHz steps (0 for 100), and K
+ * the low byte of the two's complement of the text's byte sum, in hex. Before
+ * firmware 1.0.1 the unit takes a bare `txsendset(ch)`. The unit answers
+ * `txsendset ?` with 0 when it is free to send.
+ */
+const IR_COMPAT_CODES = Object.freeze({ 13: 11, 14: 12, 15: 13 });
+export const irCompatCode = (code) => IR_COMPAT_CODES[code] ?? code;
+export function irSendText({ pilotBlock, frequencyKhz, compat, stepKhz }) {
+  const start = narrowBlockStart(String(pilotBlock)) ?? BLOCKS[pilotBlock]?.startKhz;
+  if (start == null) throw new RangeError(`no block ${pilotBlock}`);
+  const text = `irblk=${pilotBlock};channel=${Math.round((frequencyKhz - start) / 25)};compat=${irCompatCode(compat)};tuning=${stepKhz === 25 ? 1 : 0};`;
+  const sum = [...Buffer.from(text, 'utf8')].reduce((a, b) => a + b, 0);
+  return `${text}#${((~sum + 1) & 0xff).toString(16).toUpperCase()}`;
+}
+
+/**
+ * A module's scan, `pollsd(slot)? $`: the fast block, a big-endian start
+ * offset, then level bytes from there, wrapping at the end of the module's
+ * points. Points are 100 kHz apart from 1 MHz below the module's block to
+ * 1 MHz above it. One module scans at a time, `rxscan(*)={..}`; it receives
+ * nothing meanwhile. `rxscaninit(slot)=1` clears its stored scan.
+ * dBm = byte / 4 - 107.
+ */
+export function scanGeometry(rxBlock) {
+  const b = BLOCKS[rxBlock] ?? BLOCKS.B1;
+  return { startKhz: b.startKhz - 1000, stepKhz: 100, points: (b.widthKhz + 2000) / 100 };
+}
+export const scanLevelDbm = (byte) => byte / 4 - 107;
 
 /** Module detection status: `detect ?` answers 0 once every slot is known. */
 export const DETECT_QUERY = 'detect';

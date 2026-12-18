@@ -252,8 +252,57 @@ export class FakeVenue2 extends FakeLecnet {
     });
   }
 
+  /** What module `slot` finds when it scans its block: a noise floor and a carrier at each module's frequency, plus a stranger. */
+  scanOf(slot) {
+    const rx = this.state.slots[slot - 1].rx;
+    const geo = v2.scanGeometry(rx.block);
+    const carriers = [...this.state.slots.filter((sl) => sl.present).map((sl) => v2.indexToKhz(sl.rx.channelIndexStored, sl.rx.block)), 652_300, 578_150];
+    return Array.from({ length: geo.points }, (_, i) => {
+      const khz = geo.startKhz + i * geo.stepKhz;
+      let dbm = -101 + Math.random() * 4;
+      for (const c of carriers) {
+        const off = Math.abs(khz - c);
+        if (off <= 300) dbm = Math.max(dbm, -60 - off / 20);
+      }
+      return Math.max(0, Math.min(255, Math.round((dbm + 107) * 4)));
+    });
+  }
+
+  /** `pollsd(slot)`: the fast block, the offset the run starts at (big-endian), then up to 120 points from there, wrapping. */
+  scanPage(slot) {
+    const sl = this.state.slots[slot - 1];
+    if (!sl?.present) return 'ERROR';
+    this.scans ??= {};
+    const scan = (this.scans[slot] ??= { levels: this.scanOf(slot), cursor: 0 });
+    const w = new HexWriter();
+    writeFast(w, this.state);
+    w.u8((scan.cursor >> 8) & 0xff).u8(scan.cursor & 0xff);
+    if (sl.fast.scanning) {
+      for (let k = 0; k < 120; k++) {
+        w.u8(scan.levels[scan.cursor]);
+        scan.cursor = (scan.cursor + 1) % scan.levels.length;
+      }
+    }
+    return `OK $${w.toHex()}`;
+  }
+
   answer(line) {
     let m;
+    if ((m = PAGE_RE.exec(line)) && m[1].toLowerCase() === 'pollsd') return this.scanPage(Number(m[2]));
+    if (/^txsendset\s*\?$/i.test(line)) return `OK ${this.irBusy > 0 ? (this.irBusy--, 1) : 0}`;
+    if ((m = /^txsendset\((\d)\)(?:=(.*))?$/i.exec(line))) {
+      const sl = this.state.slots[Number(m[1]) - 1];
+      if (!sl?.present) return 'ERROR';
+      const text = m[2] == null ? '' : unquote(m[2]);
+      if (text) {
+        // the checksum: the low byte of the two's complement of the text's byte sum
+        const [body, sum] = text.split('#');
+        const total = [...Buffer.from(body, 'utf8')].reduce((a, b) => a + b, 0);
+        if (((~total + 1) & 0xff).toString(16).toUpperCase() !== sum) return 'ERROR';
+      }
+      this.irSent = { slot: Number(m[1]), text };
+      return 'OK';
+    }
     if ((m = PAGE_RE.exec(line))) {
       const poll = m[1].toLowerCase();
       if (!WRITERS[poll] || m[2] != null) return 'ERROR';
@@ -333,6 +382,46 @@ export class FakeVenue2 extends FakeLecnet {
         return index == null;
       case 'rxdivmode':
         return this.setDiversity(index, raw);
+      case 'usrgrpname':
+      case 'usrgrpfreq': {
+        const g = s.groups[Number(index) - 1];
+        if (!g) return false;
+        if (name === 'usrgrpname') {
+          const v = unquote(raw);
+          if (v.length > v2.UG_NAME_BYTES) return false;
+          g.name = v;
+        } else {
+          const hex = String(raw).trim().replace(/^\$/, '');
+          if (!/^[0-9A-F]{128}$/i.test(hex)) return false;
+          const b = Buffer.from(hex, 'hex');
+          g.frequencies = [];
+          for (let k = 0; k < v2.UG_SLOTS; k++) {
+            const v = b.readUInt16BE(k * 2);
+            if (v !== 0xffff) g.frequencies.push(v * v2.UG_STEP_KHZ);
+          }
+        }
+        s.fd.groupCounter = (s.fd.groupCounter ?? 0) + 1;
+        return true;
+      }
+      case 'rxscaninit': {
+        const sl = s.slots[Number(index) - 1];
+        if (!sl?.present || num(raw) !== 1) return false;
+        if (this.scans) delete this.scans[Number(index)];
+        return true;
+      }
+      case 'txbtime': {
+        const sl = s.slots[Number(index) - 1];
+        if (!sl?.present || num(raw) !== 0) return false;
+        sl.fast.batteryTimerMin = 0;
+        return true;
+      }
+      case 'txblock': {
+        const sl = s.slots[Number(index) - 1];
+        const b = unquote(raw);
+        if (!sl?.present || (b !== sl.rx.block && !v2.txBlocksFor(sl.rx.block).includes(b))) return false;
+        sl.tx.block = b;
+        return true;
+      }
       default:
         break;
     }
@@ -352,6 +441,14 @@ export class FakeVenue2 extends FakeLecnet {
     const bool = (v) => num(v) === 0 || num(v) === 1;
 
     switch (name) {
+      case 'rxtboutch':
+        return check((sl, v) => num(v) >= 0 && num(v) < v2.CHANNELS) && apply((sl, v) => (sl.rx.talkbackOutput = num(v) + 1));
+      case 'txstepsize':
+        return check((_, v) => num(v) === 25 || num(v) === 100) && apply((sl, v) => (sl.tx.stepKhz = num(v)));
+      case 'rxscan':
+        // one module scans at a time
+        if (live.filter(([, v]) => num(v) === 1).length > 1) return false;
+        return check((_, v) => bool(v)) && apply((sl, v) => (sl.fast.scanning = num(v) === 1));
       case 'rxmute':
         return check((_, v) => bool(v)) && apply((sl, v) => (sl.rx.mute = num(v) === 1));
       case 'rxpwr':

@@ -401,7 +401,22 @@ const SAMPLES = {
   audioLevel: [5, 30, (s) => s[X('audioLevel')].channels[5] === 8],
   smartNr: [2, 'Full', (s) => s[X('smartNr')].channels[2] === 'Full'],
   phase: [3, 'Inverted', (s) => s[X('phase')].channels[3] === 'Inverted'],
+  backlight: [null, '50%', (s) => s[X('backlight')] === '50%'],
+  talkbackOutput: [1, 'Ch 3', (s) => s[X('talkbackOutput')].channels[1] === 'Ch 3'],
+  stepSize: [2, '100 kHz', (s) => s[X('stepSize')].channels[2] === '100 kHz' && s.frequency.channels[2] === 641.2],
+  txBlock: [3, '20', (s) => s[X('txBlockSetting')].channels[3] === '20' && s.frequency.channels[3] >= 512],
+  scanModule: [null, 'Module 2', (s) => s[X('scanModule')] === 'Module 2'],
+  groupUName: [null, 'MAIN', (s) => s[X('groupUName')] === 'MAIN'],
+  groupUList: [null, '614.4, 615', (s) => s[X('groupUList')] === '614.400, 615.000'],
+  groupVName: [null, 'B', (s) => s[X('groupVName')] === 'B'],
+  groupVList: [null, '640.1; 652.6', (s) => s[X('groupVList')] === '640.100, 652.600'],
+  groupWName: [null, 'WEST', (s) => s[X('groupWName')] === 'WEST'],
+  groupWList: [null, '', (s) => s[X('groupWList')] === ''],
+  groupXName: [null, 'X', (s) => s[X('groupXName')] === 'X'],
+  groupXList: [null, '700', (s) => s[X('groupXList')] === '700.000'],
 };
+/** Properties that run an action, or that the adapter itself applies: tested on their own. */
+const ACTIONS = new Set(['irSync', 'resetBatteryTimer', 'allowScan']);
 const X = (k) => `x.lectrosonics.${k}`;
 
 test('every property binds a declared state key; layout binds are declared', () => {
@@ -412,7 +427,7 @@ test('every property binds a declared state key; layout binds are declared', () 
     const root = n.bind.startsWith('x.') ? n.bind : n.bind.split('.')[0];
     assert.ok(declared.has(root), n.bind);
   }
-  assert.deepEqual(Object.keys(SAMPLES).sort(), profile.properties().filter((p) => p.access !== 'readOnly').map((p) => p.id).sort(), 'every property is exercised below');
+  assert.deepEqual(Object.keys(SAMPLES).sort(), [...new Set(profile.properties().filter((p) => p.access !== 'readOnly' && !ACTIONS.has(p.id)).map((p) => p.id))].sort(), 'every property is exercised below');
   assert.equal(profile.manifest.product.model.id, 'venue2');
   assert.equal(profile.manifest.product.traits.channelCount, 6);
 });
@@ -475,4 +490,67 @@ test('group tuning: the entry a channel is on shows as U-02, and picking one tun
     assert.equal(state.frequency.channels[1], 615);
     assert.equal(state[X('groupChannel')].channels[1], 'U-02');
     assert.equal(state[X('groupEntry')].channels[1], '02 · 615.000 MHz');
+  }));
+
+test('every Venue 2 settings section starts collapsed, and every grouped setting has its section', () => {
+  assert.deepEqual(profile.propertyGroups.filter((g) => g.collapsed !== true).map((g) => g.id), []);
+  const groups = new Set(profile.propertyGroups.map((g) => g.id));
+  for (const p of profile.properties()) if (p.group) assert.ok(groups.has(p.group), `${p.id} is in group ${p.group}`);
+});
+
+test('talkback leaves on another channel: its own output is not offered, and the wire counts from 0', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const outs = profile.properties(d).filter((p) => p.id === 'talkbackOutput');
+    assert.deepEqual(outs.find((p) => p.channelIndex === 2).value.options, ['Ch 1', 'Ch 3', 'Ch 4', 'Ch 5', 'Ch 6']);
+    assert.ok(!outs.some((p) => p.channelIndex === 6), 'an empty slot has none');
+    const emit = () => {};
+    await profile.apply(d, { propertyId: 'talkbackOutput', channelIndex: 2, value: 'Ch 5' }, emit);
+    assert.ok(fake.log.some((l) => /^rxtboutch\(\*\)=\{[\d,]+\}$/.test(l) && l.split('{')[1].split(',')[1] === '4'));
+    await assert.rejects(profile.apply(d, { propertyId: 'talkbackOutput', channelIndex: 2, value: 'Ch 2' }, emit), (e) => e.status === 400);
+  }));
+
+test('IR send: waits while the unit is busy, then sends frequency, mode and step with a checksum', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.irBusy = 2;
+    const state = {};
+    const emit = (k, v) => (state[k] = v);
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 3, value: 'Send to the transmitter' }, emit);
+    assert.equal(fake.log.filter((l) => /^txsendset\s*\?$/.test(l)).length, 3, 'asked until free');
+    // slot 3: 482.350 MHz, wideband A1, pilot block 470 (starts 470.100), Digital Hybrid (4), 25 kHz steps
+    assert.deepEqual(fake.irSent, { slot: 3, text: v2.irSendText({ pilotBlock: '470', frequencyKhz: 482_350, compat: 4, stepKhz: 25 }) });
+    assert.match(fake.irSent.text, /^irblk=470;channel=490;compat=4;tuning=1;#[0-9A-F]{1,2}$/);
+    assert.match(state[X('irSyncResult')].channels[3], /^Sent: done \d\d:\d\d$/);
+    assert.equal(v2.irCompatCode(15), 13, 'NU Digital Hybrid goes by IR as 13');
+  }));
+
+test('a module scan: one module at a time, read as a wrapping run of points over its block', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    await d.startScan(1);
+    assert.ok(fake.log.includes('rxscaninit(1)=1'));
+    assert.ok(fake.log.includes('rxscan(*)={1,0,0,0,0,0}'));
+    const geo = v2.scanGeometry('C1');
+    assert.deepEqual(geo, { startKhz: 613_400, stepKhz: 100, points: 788 });
+    let levels;
+    for (let i = 0; i < 8; i++) levels = await d.readScan(1);
+    assert.equal(levels.length, 788);
+    assert.ok(levels.every((b) => b > 0), 'every point filled after a full lap, wrapping at the end');
+    // channel 1 sits at 639.4 MHz: point (639400 - 613400) / 100
+    assert.ok(v2.scanLevelDbm(levels[260]) > -75);
+    await d.stopScan();
+    assert.ok(fake.log.includes('rxscan(*)={0,0,0,0,0,0}'));
+    assert.equal(profile.scan.passive, undefined, 'a scan takes the module off air: it needs permission');
+  }));
+
+test('battery timer reset and step size; a narrowband block keeps the frequency inside it', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const emit = () => {};
+    await profile.apply(d, { propertyId: 'resetBatteryTimer', channelIndex: 2, value: true }, emit);
+    assert.ok(fake.log.includes('txbtime(2)=0'));
+    await assert.rejects(profile.apply(d, { propertyId: 'txBlock', channelIndex: 3, value: '25' }, emit), (e) => e.status === 400);
+    await profile.apply(d, { propertyId: 'txBlock', channelIndex: 3, value: 'Wideband' }, emit);
+    assert.ok(fake.log.includes('txblock(3)="A1"'));
   }));

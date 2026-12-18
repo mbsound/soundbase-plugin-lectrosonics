@@ -942,7 +942,8 @@
         "name": true,
         "frequency": true,
         "mute": true,
-        "battery": true
+        "battery": true,
+        "spectrumAnalyzer": true
       },
       "traits": {
         "isReceiver": true,
@@ -1053,6 +1054,16 @@
             "label": "Step size",
             "format": "text",
             "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.talkbackOutput",
+            "label": "Talkback output",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.talkback"
+            }
           },
           {
             "type": "value",
@@ -2660,6 +2671,11 @@
       "op": "replace"
     },
     {
+      "key": "x.lectrosonics.txBlockSetting",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.slotPresent",
       "scope": "channel",
       "op": "merge"
@@ -2698,6 +2714,21 @@
       "key": "x.lectrosonics.moduleHardware",
       "scope": "channel",
       "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.backlight",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.baud",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.scanModule",
+      "scope": "device",
+      "op": "replace"
     },
     {
       "key": "x.lectrosonics.moduleType",
