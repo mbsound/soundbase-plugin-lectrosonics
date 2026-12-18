@@ -3,9 +3,9 @@
 // driver and the adapter can be tested end to end with no hardware. It also
 // backs the plugin's "simulate a unit" option.
 
-import net from 'node:net';
 import { HexWriter } from '../lecnet/hex.js';
 import { parseList, unquote } from '../lecnet/reply.js';
+import { FakeLecnet, SET_RE, QUERY_RE, PAGE_RE } from './fake-server.js';
 import * as dsqd from '../models/dsqd.js';
 
 const CHANNEL_DEFAULTS = [
@@ -205,35 +205,15 @@ export function buildPage(poll, s) {
 
 // --- the server ---------------------------------------------------------------
 
-const SET_RE = /^([a-z0-9]+)(?:\(([^)]*)\))?=(.*)$/i;
-const QUERY_RE = /^([a-z0-9]+)(?:\(([^)]*)\))?\s*\?$/i;
-const PAGE_RE = /^([a-z0-9]+)\?\s*\$$/i;
-
-export class FakeDsqd {
+export class FakeDsqd extends FakeLecnet {
   constructor(state = defaultState()) {
+    super();
     this.state = state;
-    this.server = null;
-    this.port = null;
-    this.sockets = new Set();
-    this.log = [];
-    this.silent = false; // when true, commands get no answer (a unit that stopped responding)
-    this.meterTimer = null;
-  }
-
-  async start(port = 0, host = '127.0.0.1') {
-    this.server = net.createServer((sock) => this.accept(sock));
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(port, host, resolve);
-    });
-    this.port = this.server.address().port;
-    return this.port;
   }
 
   /** Move the meters a little, like a live unit. */
   animate(intervalMs = 100) {
-    clearInterval(this.meterTimer);
-    this.meterTimer = setInterval(() => {
+    this.every(intervalMs, () => {
       for (const ch of this.state.channels) {
         const f = ch.fast;
         f.rssiRaw = Math.max(40, Math.min(230, f.rssiRaw + Math.round((Math.random() - 0.5) * 12)));
@@ -241,39 +221,7 @@ export class FakeDsqd {
         f.audioPeak = Math.min(0, f.audio + 12);
         f.antennaA = Math.random() < 0.7 ? f.antennaA : !f.antennaA;
       }
-    }, intervalMs);
-    this.meterTimer.unref?.();
-  }
-
-  async stop() {
-    clearInterval(this.meterTimer);
-    for (const s of this.sockets) s.destroy();
-    await new Promise((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
-  }
-
-  /** Drop every client connection, as a unit that rebooted would. */
-  dropClients() {
-    for (const s of this.sockets) s.destroy();
-  }
-
-  accept(sock) {
-    this.sockets.add(sock);
-    sock.setEncoding('latin1');
-    let buf = '';
-    sock.on('data', (chunk) => {
-      buf += chunk.replace(/\x18/g, '');
-      let cr;
-      while ((cr = buf.search(/[\r\n]/)) >= 0) {
-        const line = buf.slice(0, cr).trim();
-        buf = buf.slice(cr + 1);
-        if (!line) continue;
-        this.log.push(line);
-        if (this.silent) continue;
-        sock.write(`${this.answer(line)}\r\n`);
-      }
     });
-    sock.on('close', () => this.sockets.delete(sock));
-    sock.on('error', () => {});
   }
 
   answer(line) {

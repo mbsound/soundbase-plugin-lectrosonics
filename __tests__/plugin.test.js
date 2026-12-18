@@ -11,8 +11,8 @@ import {
   PRODUCT_DSQD,
   SIM_DEVICE_ID,
   X,
+  PROFILES,
   discoverDevices,
-  dsqdProperties,
   getSimulator,
   parseAddress,
   productFor,
@@ -96,6 +96,11 @@ test.after(async () => {
   await shutdownDiscovery();
 });
 
+test('the manifest is exactly what the model profiles build', async () => {
+  const { buildManifest } = await import('../driver/profiles/manifest.js');
+  assert.deepEqual(manifest, buildManifest({ version: manifest.version }), 'run node scripts/build-manifest.mjs');
+});
+
 test('every product the adapter can announce is declared in the manifest', () => {
   const declared = manifest.products.map((p) => p.deviceTypeId);
   assert.ok(declared.includes(PRODUCT_DSQD));
@@ -122,7 +127,9 @@ test('every state key the layout binds, and every property, is declared', () => 
     const root = n.bind.startsWith('x.') ? n.bind : n.bind.split('.')[0];
     assert.ok(declared.has(root), `${n.bind} is declared`);
   }
-  for (const prop of dsqdProperties()) assert.ok(declared.has(prop.stateBinding.key), `${prop.id} binds a declared key`);
+  for (const profile of PROFILES) {
+    for (const prop of profile.properties()) assert.ok(declared.has(prop.stateBinding.key), `${profile.key} ${prop.id} binds a declared key`);
+  }
 });
 
 test('addresses: plain, with a port, and rubbish', () => {

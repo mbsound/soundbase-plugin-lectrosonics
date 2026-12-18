@@ -268,7 +268,7 @@
     {
       "id": "discoveryNote",
       "type": "static-text",
-      "label": "Lectrosonics units do not announce themselves on the network. Add each unit by IP address, or list addresses below so the device picker offers them."
+      "label": "Lectrosonics units (DSQD) do not announce themselves on the network. Add each unit by IP address, or list addresses below so the device picker offers them."
     },
     {
       "id": "addresses",
@@ -280,9 +280,9 @@
     {
       "id": "simulate",
       "type": "checkbox",
-      "label": "Simulate a DSQD",
+      "label": "Simulate units",
       "default": false,
-      "help": "Adds a simulated DSQD to the device picker, for trying the plugin with no unit attached."
+      "help": "Adds one simulated unit of each model to the device picker, for trying the plugin with nothing attached."
     }
   ],
   "stateKeys": [

@@ -25,6 +25,7 @@
     "test": "node --test __tests__/*.test.js",
     "doctor": "node scripts/doctor.mjs",
     "manifest": "node scripts/validate-manifest.mjs",
+    "build:manifest": "node scripts/build-manifest.mjs",
     "smoke": "node scripts/smoke.mjs",
     "rename": "node scripts/rename.mjs",
     "bump": "node scripts/bump-version.mjs",
