@@ -12,7 +12,7 @@ import * as op from '../models/octopack2.js';
 const MODULE_DEFAULTS = [
   { block: 'A1', moduleId: 'SRC-A1', aux: '1.12', names: ['LEAD VOX', 'BV 1'], freqs: [512_100, 518_500], compat: [4, 4] },
   { block: 'B1', moduleId: 'SRC-B1', aux: '1.12', names: ['GTR', 'BASS'], freqs: [560_000, 571_200], compat: [4, 9] },
-  { block: '19', moduleId: 'SRB-19', aux: '2.03', names: ['HOST', 'TB OUT'], freqs: [490_000, 495_000], compat: [4, 4] },
+  { block: '19', moduleId: 'SRB-19', aux: '2.03', names: ['HOST', 'TB OUT'], freqs: [490_000, 491_200], compat: [4, 4], groupTuning: [0, 2] },
   null,
 ];
 
@@ -50,7 +50,7 @@ export function defaultState() {
         compat: d ? d.compat[s] : 0,
         audioLevel: d ? -10 : 0,
         smartNr: d ? 1 : 0,
-        groupTuning: 0,
+        groupTuning: d?.groupTuning?.[s] ?? 0,
         phaseInverted: false,
         pilotBypass: false,
         batteryAlertMin: 120,
@@ -316,6 +316,13 @@ export class FakeOctoPack2 extends FakeLecnet {
         return this.applyChannels(index, raw, (v) => v >= 0 && v <= 2, (c, v) => (c.rx.smartNr = v));
       case 'rxalevel':
         return this.applyChannels(index, raw, (v) => v >= op.AUDIO_LEVEL.min && v <= op.AUDIO_LEVEL.max, (c, v) => (c.rx.audioLevel = v));
+      case 'rxgrptun':
+        return this.applyChannels(
+          index,
+          raw,
+          (v, i) => v >= 0 && v < op.groupTuningList(s.modules[moduleOfIndex(i)].block).length,
+          (c, v) => (c.rx.groupTuning = v),
+        );
       case 'rxpilotblk': {
         if (index !== '*') return false;
         const values = parseList(raw);

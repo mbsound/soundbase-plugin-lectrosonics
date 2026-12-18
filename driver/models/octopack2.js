@@ -270,6 +270,61 @@ export const groupTuningLabel = (code, block) => {
   const list = moduleType(block) === MODULE_TYPES.SRB ? SRB_GROUP_TUNING : SRC_GROUP_TUNING;
   return list[code] ?? String(code);
 };
+/** The group-tuning list for a module: SRb modules also offer Fine Tune. */
+export const groupTuningList = (block) => (moduleType(block) === MODULE_TYPES.SRB ? SRB_GROUP_TUNING : SRC_GROUP_TUNING);
+
+/**
+ * Factory groups A-D: eight channels per 25.6 MHz block, as 100 kHz steps from
+ * the block's start. Blocks 470 and 19-29 have them; other blocks have none.
+ */
+export const STANDARD_GROUP_OFFSETS = Object.freeze([
+  [5, 11, 20, 26, 39, 48, 53, 61],
+  [125, 147, 154, 167, 185, 194, 220, 243],
+  [69, 75, 84, 90, 100, 112, 117, 123],
+  [179, 189, 194, 211, 218, 224, 231, 249],
+]);
+const STANDARD_GROUP_BLOCKS = new Set(['470', ...Array.from({ length: 11 }, (_, i) => String(19 + i))]);
+export const STANDARD_GROUPS = Object.freeze(['A', 'B', 'C', 'D']);
+
+/** The 25.6 MHz blocks a module's band is made of, in order. */
+const WIDE_TO_NARROW = Object.freeze({
+  A1: ['470', '19', '20'],
+  B1: ['21', '22', '23'],
+  C1: ['24', '25', '26'],
+  D1: ['27', '28', '29'],
+  E1: ['30', '31', '32'],
+  F1: ['33', '34', '35'],
+  B2: ['22', '23', '24'],
+  C2: ['25', '26', '27'],
+  A1B1: ['470', '19', '20', '21', '22', '23'],
+});
+export const narrowBlocksOf = (block) => {
+  const b = String(block ?? '').trim();
+  return WIDE_TO_NARROW[b] ?? (isWide(b) ? [] : b ? [b] : []);
+};
+
+/** Factory group `letter` (A-D) of a module's band, as group channel indexes. */
+export function standardGroupIndexes(block, letter) {
+  const g = STANDARD_GROUPS.indexOf(letter);
+  if (g < 0) return [];
+  const out = [];
+  narrowBlocksOf(block).forEach((nb, n) => {
+    if (!STANDARD_GROUP_BLOCKS.has(nb)) return;
+    for (const off of STANDARD_GROUP_OFFSETS[g]) out.push(n * STEPS_PER_BLOCK + (off * 100) / 25);
+  });
+  return out;
+}
+
+/**
+ * The frequencies, kHz, of group `letter` for a module on `block`: factory
+ * groups A-D from the table, user groups U and V from the unit (`userGroups`
+ * holds the module's { U, V } index lists).
+ */
+export function groupFrequencies(block, letter, userGroups) {
+  const indexes = STANDARD_GROUPS.includes(letter) ? standardGroupIndexes(block, letter) : (userGroups?.[letter] ?? []);
+  return indexes.map((i) => groupIndexToKhz(i, block)).filter((k) => k != null);
+}
+
 export const DIVERSITY_MODES = Object.freeze(['Switched', 'Ratio']);
 export const MIX_MODES = Object.freeze(['Direct', 'Mix to 1', 'Mix to 2', 'Mix Both']);
 export const BACKLIGHT = Object.freeze(['On', '30 Sec', '5 Min', 'Off']);
@@ -495,10 +550,11 @@ export const CHANNEL_COMMANDS = Object.freeze({
   smartNr: 'rxsmartnr',
   pilotBypass: 'rxsqbp',
   audioLevel: 'rxalevel',
+  groupTuning: 'rxgrptun',
 });
 
 /** Per-channel settings the unit takes as the whole eight-value vector. */
-export const VECTOR_COMMANDS = Object.freeze(['compat', 'phase', 'smartNr', 'pilotBypass', 'audioLevel']);
+export const VECTOR_COMMANDS = Object.freeze(['compat', 'phase', 'smartNr', 'pilotBypass', 'audioLevel', 'groupTuning']);
 
 /** Module settings, `name(m)=v` or `name(*)={4 values}`. */
 export const MODULE_COMMANDS = Object.freeze({ powered: 'rxpwr' });

@@ -1187,17 +1187,20 @@
           },
           {
             "type": "value",
-            "bind": "x.lectrosonics.moduleType",
-            "label": "Module",
-            "format": "text"
-          },
-          {
-            "type": "value",
             "bind": "x.lectrosonics.modeShort",
             "label": "Mode",
             "format": "text",
             "visibleWhen": {
               "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.groupChannel",
+            "label": "Group",
+            "format": "text",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.groupChannel"
             }
           },
           {
@@ -1217,6 +1220,12 @@
             "visibleWhen": {
               "bind": "x.lectrosonics.slotPresent"
             }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.moduleType",
+            "label": "Module",
+            "format": "text"
           },
           {
             "type": "value",

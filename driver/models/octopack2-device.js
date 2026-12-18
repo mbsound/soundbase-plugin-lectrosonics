@@ -193,6 +193,8 @@ function currentValue(key, rx, fast) {
       return rx.smartNr;
     case 'audioLevel':
       return rx.audioLevel;
+    case 'groupTuning':
+      return rx.groupTuning;
     case 'phase':
       return fast.phaseInverted ? 1 : 0;
     case 'pilotBypass':

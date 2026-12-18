@@ -456,12 +456,14 @@ const SAMPLES = {
   audioLevel: [4, 30, (s) => s['x.lectrosonics.audioLevel'].channels[4] === 5],
   smartNr: [2, 'Full', (s) => s['x.lectrosonics.smartNr'].channels[2] === 'Full'],
   phase: [6, 'Inverted', (s) => s['x.lectrosonics.phase'].channels[6] === 'Inverted'],
+  groupTuning: [3, 'C', (s) => s['x.lectrosonics.groupTuning'].channels[3] === 'C'],
 };
 
 test('every property applies against the unit and reports what it read back', () =>
   withUnit(async (d, fake) => {
     await d.open();
-    const ids = profile.properties(d).map((p) => p.id);
+    // the per-group frequency lists have their own test
+    const ids = [...new Set(profile.properties(d).map((p) => p.id))].filter((id) => !id.startsWith('groupEntry'));
     assert.deepEqual([...ids].sort(), Object.keys(SAMPLES).sort());
     for (const id of ids) {
       const [channelIndex, value, check] = SAMPLES[id];
@@ -520,4 +522,38 @@ test('bad values are a 400', () =>
     for (const command of bad) {
       await assert.rejects(profile.apply(d, command, noop), (err) => err instanceof HttpError && err.status === 400, JSON.stringify(command));
     }
+  }));
+
+test('factory groups A-D: eight channels per 25.6 MHz block at the table offsets', () => {
+  assert.deepEqual(op.groupFrequencies('19', 'A'), [486_900, 487_500, 488_400, 489_000, 490_300, 491_200, 491_700, 492_500], 'an SRb on block 19');
+  const a1 = op.groupFrequencies('A1', 'A');
+  assert.equal(a1.length, 24, 'an SRc on A1 spans blocks 470, 19 and 20');
+  assert.deepEqual(a1.slice(0, 2), [470_600, 471_200]);
+  assert.deepEqual(a1.slice(8, 10), [486_900, 487_500], 'block 19 follows block 470');
+  assert.equal(a1[16], 512_500, 'block 20');
+  assert.deepEqual(op.groupFrequencies('E1', 'A'), [], 'blocks 30-35 have no factory groups');
+  assert.deepEqual(op.groupFrequencies('19', 'U', { U: [100, 120], V: [] }), [488_900, 489_400], 'user groups come from the unit');
+});
+
+test('group tuning: the card shows the entry, the settings list each group, and picking one tunes', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const seen = new Map();
+    profile.reportAll(d, (k, v) => seen.set(k, v));
+    assert.equal(seen.get('x.lectrosonics.groupChannel').channels[6], 'A-06', 'the simulated SRb on channel 6 is on group A entry 6');
+    assert.equal(seen.get('x.lectrosonics.groupChannel').channels[1], '', 'no group tuning, no cell');
+    const props = profile.properties(d);
+    const gt6 = props.find((p) => p.id === 'groupTuning' && p.channelIndex === 6);
+    assert.deepEqual(gt6.value.options, ['Normal', 'Fine Tune', 'A', 'B', 'C', 'D', 'U', 'V'], 'an SRb offers Fine Tune');
+    assert.ok(!props.find((p) => p.id === 'groupTuning' && p.channelIndex === 1).value.options.includes('Fine Tune'), 'an SRc does not');
+    const entryA = props.find((p) => p.id === 'groupEntryA' && p.channelIndex === 6);
+    assert.deepEqual(entryA.visibleWhen, { property: 'groupTuning', in: ['A'] });
+    assert.equal(entryA.value.options[0], '01 · 486.900 MHz');
+    const got = new Map();
+    await profile.apply(d, { propertyId: 'groupEntryA', channelIndex: 6, value: '03 · 488.400 MHz' }, (k, v) => got.set(k, v));
+    assert.equal(got.get('x.lectrosonics.groupChannel').channels[6], 'A-03');
+    await profile.apply(d, { propertyId: 'groupTuning', channelIndex: 1, value: 'B' }, (k, v) => got.set(k, v));
+    assert.ok(fake.log.some((l) => l.startsWith('rxgrptun(*,*)={')), 'group tuning goes out as the eight-channel vector');
+    assert.equal(got.get('x.lectrosonics.groupTuning').channels[1], 'B');
+    await assert.rejects(profile.apply(d, { propertyId: 'groupTuning', channelIndex: 1, value: 'Fine Tune' }, () => {}), (e) => e.status === 400);
   }));
