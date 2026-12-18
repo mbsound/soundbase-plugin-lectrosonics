@@ -60,7 +60,14 @@ npm ci
 npm test          # driver, simulator and the adapter through the real shell
 npm run doctor    # is the plugin well-formed
 npm run smoke     # boots it as SoundBase does; SB_LECTRO_SIMULATE=1 adds the simulated units
+npm run install:local   # copy this working copy into the local SoundBase Desktop's plugins folder
 ```
+
+Working on a card in the app: edit the product's `layout` in
+`driver/profiles/<model>.js`, run `npm run install:local`, reload the plugin in
+SoundBase's Plugins panel, then remove and re-add the device (SoundBase keeps a
+device's card from when it was added). With **Simulate units** ticked every
+model is available without hardware.
 
 `docs/lectrosonics-protocol.md` describes the wire. `CLAUDE.md` describes the
 layout of the code and the rules it keeps.

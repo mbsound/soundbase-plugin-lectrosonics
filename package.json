@@ -26,6 +26,7 @@
     "doctor": "node scripts/doctor.mjs",
     "manifest": "node scripts/validate-manifest.mjs",
     "build:manifest": "node scripts/build-manifest.mjs",
+    "install:local": "node scripts/install-local.mjs",
     "smoke": "node scripts/smoke.mjs",
     "rename": "node scripts/rename.mjs",
     "bump": "node scripts/bump-version.mjs",
