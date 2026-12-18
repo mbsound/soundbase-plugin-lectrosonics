@@ -242,14 +242,19 @@ export default {
       chProp('channelName', 'Receiver name', { type: 'string', maxLength: dsqd.NAME_BYTES }, 'channelName'),
       chProp('frequency', 'Frequency', { type: 'number', min: dsqd.TUNING.minKhz / 1000, max: dsqd.TUNING.maxKhz / 1000, step: dsqd.TUNING.stepKhz / 1000, unit: 'MHz' }, 'frequency'),
       chProp('mute', 'Mute output', { type: 'boolean' }, 'mute'),
+      // after Mute output, so it sits under Frequency in the two-column dialog
+      {
+        id: 'groupPreset',
+        scope: 'channel',
+        access: 'readOnly',
+        label: 'Group preset',
+        stateBinding: { key: X('groupChannel') },
+        value: { type: 'string' },
+        visibleWhen: { property: 'groupTuning', in: dsqd.GROUP_TUNING.slice(1) },
+      },
       chProp('powered', 'Receiver powered', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
       chProp('mode', 'Compatibility mode', { type: 'enum', options: MODE_LABELS }, X('mode'), { group: 'receiver' }),
-      // set here only in a hybrid mode; a digital transmitter is set on the transmitter itself
-      chProp('batteryType', 'Transmitter battery type', { type: 'enum', options: [...dsqd.BATTERY_TYPES] }, X('batteryType'), {
-        group: 'receiver',
-        visibleWhen: { property: 'mode', in: dsqd.COMPAT_MODES.filter((m) => dsqd.isHybrid(m.code)).map((m) => m.label) },
-      }),
-      chProp('diversityMode', 'Diversity (sets both channels of the pair)', { type: 'enum', options: [...dsqd.diversityModes(d?.identity?.hardware)] }, X('diversityMode'), { group: 'receiver' }),
+      // Group tuning, then its list, so the two share a row
       chProp('groupTuning', 'Group tuning', { type: 'enum', options: [...dsqd.GROUP_TUNING] }, X('groupTuning'), { group: 'receiver' }),
       // one list per group, shown while that group is selected; a group with no entries offers none
       ...(d?.state?.ug ?? [])
@@ -261,6 +266,12 @@ export default {
             visibleWhen: { property: 'groupTuning', in: [letter] },
           }),
         ),
+      chProp('diversityMode', 'Diversity (sets both channels of the pair)', { type: 'enum', options: [...dsqd.diversityModes(d?.identity?.hardware)] }, X('diversityMode'), { group: 'receiver' }),
+      // set here only in a hybrid mode; a digital transmitter is set on the transmitter itself
+      chProp('batteryType', 'Transmitter battery type', { type: 'enum', options: [...dsqd.BATTERY_TYPES] }, X('batteryType'), {
+        group: 'receiver',
+        visibleWhen: { property: 'mode', in: dsqd.COMPAT_MODES.filter((m) => dsqd.isHybrid(m.code)).map((m) => m.label) },
+      }),
       chProp('audioLevel', 'Audio output level', { type: 'number', min: dsqd.AUDIO_LEVEL.min, max: dsqd.AUDIO_LEVEL.max, step: 1, unit: 'dB' }, X('audioLevel'), { group: 'audio' }),
       chProp('smartNr', 'Smart noise reduction', { type: 'enum', options: [...dsqd.SMART_NR] }, X('smartNr'), { group: 'audio' }),
       chProp('phase', 'Audio phase', { type: 'enum', options: ['Normal', 'Inverted'] }, X('phase'), { group: 'audio' }),

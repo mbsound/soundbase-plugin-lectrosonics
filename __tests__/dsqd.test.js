@@ -250,6 +250,8 @@ test('group tuning: the card shows the entry the channel is on, or that it is of
 
 test('group tuning: each group with entries offers them, and picking one tunes the channel', async () => {
   const { default: profile } = await import('../driver/profiles/dsqd.js');
+  const state = defaultState();
+  state.groups[1].frequencies = [];
   await withUnit(async (d, fake) => {
     await d.open();
     const props = profile.properties(d);
@@ -264,6 +266,22 @@ test('group tuning: each group with entries offers them, and picking one tunes t
     assert.ok(fake.log.includes('rxfreq(1)=600000'));
     assert.equal(seen.get('x.lectrosonics.groupChannel').channels[1], 'U-06');
     await assert.rejects(profile.apply(d, { propertyId: 'groupEntryU', channelIndex: 1, value: '99 · 1.000 MHz' }, () => {}), (e) => e.status === 400);
+  }, state);
+});
+
+test('the settings pair Group tuning with its list, and show the preset under Frequency', async () => {
+  const { default: profile } = await import('../driver/profiles/dsqd.js');
+  await withUnit(async (d) => {
+    await d.open();
+    const ids = profile.properties(d).map((p) => p.id);
+    assert.deepEqual(ids.slice(1, 5), ['channelName', 'frequency', 'mute', 'groupPreset'], 'the preset is the fourth field: under Frequency');
+    const at = ids.indexOf('groupTuning');
+    assert.deepEqual(ids.slice(at, at + 5), ['groupTuning', 'groupEntryU', 'groupEntryV', 'groupEntryW', 'groupEntryX'], 'the lists follow Group tuning; one shows at a time');
+    const preset = profile.properties(d).find((p) => p.id === 'groupPreset');
+    assert.equal(preset.access, 'readOnly');
+    assert.deepEqual(preset.visibleWhen, { property: 'groupTuning', in: ['U', 'V', 'W', 'X'] });
+    assert.deepEqual(d.state.ug.map((g) => g.frequencies.length), [32, 24, 16, 12], 'the simulated unit has four populated groups');
+    for (const g of d.state.ug) for (const khz of g.frequencies) assert.ok(khz % 25 === 0 && khz >= 470_100 && khz <= 614_375, `${khz} kHz is tunable`);
   });
 });
 

@@ -15,6 +15,9 @@ const CHANNEL_DEFAULTS = [
   { name: 'SPARE', frequencyKhz: 541_975, compat: 0 },
 ];
 
+/** `count` frequencies from `startKhz`, about `stepKhz` apart, on the 25 kHz grid. */
+const spread = (startKhz, count, stepKhz) => Array.from({ length: count }, (_, i) => startKhz + i * stepKhz + ((i * 7) % 4) * 25);
+
 export function defaultState() {
   return {
     id: 'DSQD',
@@ -96,11 +99,12 @@ export function defaultState() {
         backlight: 1,
       })),
     })),
+    // four full-ish groups, as a coordinated show would leave them; U holds the simulated channels' frequencies
     groups: [
-      { name: 'MAIN', frequencies: [470_100, 512_125, 518_550, 527_300, 541_975, 600_000] },
-      { name: 'V', frequencies: [] },
-      { name: 'W', frequencies: [] },
-      { name: 'X', frequencies: [] },
+      { name: 'MAIN', frequencies: [470_100, 512_125, 518_550, 527_300, 541_975, 600_000, ...spread(472_500, 26, 1_500)] },
+      { name: 'IEM', frequencies: spread(560_050, 24, 1_600) },
+      { name: 'B STAGE', frequencies: spread(470_400, 16, 2_800) },
+      { name: 'SPARE', frequencies: spread(575_100, 12, 3_100) },
     ],
   };
 }
