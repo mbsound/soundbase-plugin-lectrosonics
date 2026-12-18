@@ -128,3 +128,31 @@ export const channelNameRule = (maxLength) => ({
   allowsSpaces: true,
   allowedChars: '^[\\x20-\\x21\\x23-\\x5B\\x5D-\\x7E]*$',
 });
+
+/**
+ * A mode name short enough for a card cell (about six characters). The full
+ * name stays in the detail rows and the settings.
+ */
+const SHORT_MODES = Object.freeze({
+  'D2 (Digital)': 'D2',
+  'Duet Ch 1': 'Duet 1',
+  'Duet Ch 2': 'Duet 2',
+  'NA Hybrid': 'NA Hyb',
+  'EU Hybrid': 'EU Hyb',
+  'NU Hybrid': 'NU Hyb',
+  'JA Hybrid': 'JA Hyb',
+  'European Hybrid': 'EU Hyb',
+  'DCHX Left': 'DCHX L',
+  'DCHX Right': 'DCHX R',
+  'NU Digital Hybrid': 'NU DH',
+  'EU Digital Hybrid': 'EU DH',
+  'JA Digital Hybrid': 'JA DH',
+  'Digital Hybrid': 'DH',
+  '100 Series': '100',
+  '200 Series': '200',
+  '300 Series': '300',
+  'IFB Series': 'IFB',
+  'JA Mode 3': 'JA M3',
+  Talkback: 'TB',
+});
+export const shortMode = (label) => SHORT_MODES[label] ?? String(label ?? '');

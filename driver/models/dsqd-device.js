@@ -87,6 +87,22 @@ export class DsqdDevice extends LecnetDevice {
     return events?.[poll.slice(4)];
   }
 
+  /**
+   * The diversity mode of the pair that channel `ch` belongs to. The unit takes
+   * one value per pair, for both pairs at once; the other pair keeps its mode.
+   */
+  async setDiversity(ch, mode) {
+    this.checkChannel(ch, dsqd.CHANNELS);
+    if (![dsqd.DIVERSITY_SWITCHED, dsqd.DIVERSITY_COMBINED, dsqd.DIVERSITY_FREQUENCY].includes(mode)) {
+      throw new LecnetError(`diversity mode ${mode} does not exist on a DSQD`);
+    }
+    if (!this.state.rx && !(await this.poll('pollrx'))) throw new LecnetError('the DSQD did not answer pollrx; nothing was changed');
+    const pairs = [this.state.rx[0].diversity, this.state.rx[2].diversity];
+    pairs[Math.ceil(ch / 2) - 1] = mode;
+    const events = await this.set('rxdivmode', '*', pairs, 'pollrx');
+    return events?.rx;
+  }
+
   async setDescription(text) {
     const value = String(text ?? '').slice(0, dsqd.DESC_BYTES);
     if (UNQUOTABLE.test(value)) throw new LecnetError('the description cannot contain quotes or backslashes');

@@ -271,6 +271,17 @@ export class FakeDsqd extends FakeLecnet {
     const targets = all ? s.channels.map((_, i) => i) : index ? [Number(index) - 1] : [];
     const num = (v) => Number.parseInt(v, 10);
     if (index && !all && !s.channels[targets[0]]) return false;
+    if (name === 'rxdivmode') {
+      // one value per pair of channels, held by the pair's first channel
+      if (!all || values.length !== s.channels.length / 2) return false;
+      const modes = values.map(num);
+      if (modes.some((m) => ![0, 1, 2].includes(m))) return false;
+      modes.forEach((m, pair) => {
+        s.channels[pair * 2].rx.diversity = m;
+        s.channels[pair * 2 + 1].rx.diversity = m;
+      });
+      return true;
+    }
     if (all && values.length !== s.channels.length) return false;
     const each = (fn) => targets.forEach((t, k) => fn(s.channels[t], values[all ? k : 0]));
     switch (name) {

@@ -54,6 +54,20 @@ export const compatCode = (label) => COMPAT_MODES.find((m) => m.label === label)
 export const isHybrid = (code) => code >= 3 && code <= 6;
 
 export const SMART_NR = Object.freeze(['Off', 'Normal', 'Full']);
+
+/**
+ * Diversity modes, set for a pair of channels (1+2, 3+4) and held by the first
+ * channel of the pair: 0 switched, 1 vector (ratio on first-generation
+ * hardware, which reports hardware version DSQD-0), 2 frequency diversity.
+ * In vector/ratio mode the two channels of the pair work as one receiver.
+ */
+export const DIVERSITY_SWITCHED = 0;
+export const DIVERSITY_COMBINED = 1;
+export const DIVERSITY_FREQUENCY = 2;
+export const vectorSupported = (hardware) => String(hardware ?? '').trim().toUpperCase() !== 'DSQD-0';
+export const diversityModes = (hardware) => Object.freeze(['Switched', vectorSupported(hardware) ? 'Vector' : 'Ratio', 'Frequency']);
+/** The first channel (1-based) of the pair that channel `ch` belongs to. */
+export const pairLeader = (ch) => (Math.ceil(ch / 2) - 1) * 2 + 1;
 export const GROUP_TUNING = Object.freeze(['Off', 'U', 'V', 'W', 'X']);
 export const BATTERY_WARNING = Object.freeze(['OK', 'Low', 'Critical', 'Timer']);
 export const PHANTOM_POWER = Object.freeze(['Off', 'Antenna A', 'Antenna B', 'Both']);

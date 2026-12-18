@@ -85,14 +85,8 @@
           },
           {
             "type": "value",
-            "bind": "x.lectrosonics.mode",
+            "bind": "x.lectrosonics.modeShort",
             "label": "Mode",
-            "format": "text"
-          },
-          {
-            "type": "value",
-            "bind": "x.lectrosonics.txName",
-            "label": "Transmitter",
             "format": "text"
           },
           {
@@ -173,6 +167,27 @@
             "label": "Output level",
             "unit": "dB",
             "format": "integer",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txName",
+            "label": "Transmitter",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Compatibility mode",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.diversityMode",
+            "label": "Diversity",
+            "format": "text",
             "region": "detail"
           },
           {
@@ -284,13 +299,19 @@
             "type": "meter",
             "bind": "meters.af",
             "metric": "AUDIO_LEVEL",
-            "label": "Input 1"
+            "label": "In 1",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label"
+            }
           },
           {
             "type": "meter",
             "bind": "meters.afR",
             "metric": "AUDIO_LEVEL_RIGHT",
-            "label": "Input 2"
+            "label": "In 2",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label"
+            }
           },
           {
             "type": "value",
@@ -307,19 +328,13 @@
           {
             "type": "indicator",
             "bind": "x.lectrosonics.rfEnabled",
-            "label": "RF on",
+            "label": "RF",
             "tone": "success"
           },
           {
             "type": "indicator",
-            "bind": "x.lectrosonics.input1Clip",
-            "label": "Clip 1",
-            "tone": "destructive"
-          },
-          {
-            "type": "indicator",
-            "bind": "x.lectrosonics.input2Clip",
-            "label": "Clip 2",
+            "bind": "x.lectrosonics.audioClip",
+            "label": "Clip",
             "tone": "destructive"
           },
           {
@@ -335,9 +350,30 @@
             "unit": "MHz"
           },
           {
+            "type": "indicator",
+            "bind": "x.lectrosonics.input1Clip",
+            "label": "Input 1 clip",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 clip",
+                "B1": "Input B1 clip"
+              }
+            },
+            "tone": "destructive",
+            "region": "detail"
+          },
+          {
             "type": "value",
             "bind": "x.lectrosonics.input1Name",
             "label": "Input 1 name",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 name",
+                "B1": "Input B1 name"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -345,6 +381,13 @@
             "type": "indicator",
             "bind": "x.lectrosonics.input1Mute",
             "label": "Input 1 muted",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 muted",
+                "B1": "Input B1 muted"
+              }
+            },
             "tone": "warning",
             "region": "detail"
           },
@@ -352,6 +395,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input1Type",
             "label": "Input 1 type",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 type",
+                "B1": "Input B1 type"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -359,6 +409,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input1Level",
             "label": "Input 1 level",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 level",
+                "B1": "Input B1 level"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -366,6 +423,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input1Trim",
             "label": "Input 1 trim",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 trim",
+                "B1": "Input B1 trim"
+              }
+            },
             "unit": "dB",
             "format": "integer",
             "region": "detail"
@@ -374,13 +438,41 @@
             "type": "value",
             "bind": "x.lectrosonics.input1Phase",
             "label": "Input 1 phase",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input1Label",
+              "map": {
+                "A1": "Input A1 phase",
+                "B1": "Input B1 phase"
+              }
+            },
             "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.input2Clip",
+            "label": "Input 2 clip",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 clip",
+                "B2": "Input B2 clip"
+              }
+            },
+            "tone": "destructive",
             "region": "detail"
           },
           {
             "type": "value",
             "bind": "x.lectrosonics.input2Name",
             "label": "Input 2 name",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 name",
+                "B2": "Input B2 name"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -388,6 +480,13 @@
             "type": "indicator",
             "bind": "x.lectrosonics.input2Mute",
             "label": "Input 2 muted",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 muted",
+                "B2": "Input B2 muted"
+              }
+            },
             "tone": "warning",
             "region": "detail"
           },
@@ -395,6 +494,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input2Type",
             "label": "Input 2 type",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 type",
+                "B2": "Input B2 type"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -402,6 +508,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input2Level",
             "label": "Input 2 level",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 level",
+                "B2": "Input B2 level"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -409,6 +522,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input2Trim",
             "label": "Input 2 trim",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 trim",
+                "B2": "Input B2 trim"
+              }
+            },
             "unit": "dB",
             "format": "integer",
             "region": "detail"
@@ -417,6 +537,13 @@
             "type": "value",
             "bind": "x.lectrosonics.input2Phase",
             "label": "Input 2 phase",
+            "labelFrom": {
+              "bind": "x.lectrosonics.input2Label",
+              "map": {
+                "A2": "Input A2 phase",
+                "B2": "Input B2 phase"
+              }
+            },
             "format": "text",
             "region": "detail"
           },
@@ -560,7 +687,7 @@
           },
           {
             "type": "value",
-            "bind": "x.lectrosonics.mode",
+            "bind": "x.lectrosonics.modeShort",
             "label": "Mode",
             "format": "text"
           },
@@ -573,7 +700,7 @@
           {
             "type": "indicator",
             "bind": "x.lectrosonics.rfEnabled",
-            "label": "RF on",
+            "label": "RF",
             "tone": "success"
           },
           {
@@ -593,6 +720,13 @@
             "bind": "frequency",
             "format": "frequency",
             "unit": "MHz"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Compatibility mode",
+            "format": "text",
+            "region": "detail"
           },
           {
             "type": "value",
@@ -761,14 +895,8 @@
           },
           {
             "type": "value",
-            "bind": "x.lectrosonics.mode",
+            "bind": "x.lectrosonics.modeShort",
             "label": "Mode",
-            "format": "text"
-          },
-          {
-            "type": "value",
-            "bind": "x.lectrosonics.txName",
-            "label": "Transmitter",
             "format": "text"
           },
           {
@@ -799,6 +927,20 @@
             "type": "battery",
             "bind": "battery",
             "label": "Battery"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txName",
+            "label": "Transmitter",
+            "format": "text",
+            "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Compatibility mode",
+            "format": "text",
+            "region": "detail"
           },
           {
             "type": "indicator",
@@ -1030,7 +1172,7 @@
           },
           {
             "type": "value",
-            "bind": "x.lectrosonics.mode",
+            "bind": "x.lectrosonics.modeShort",
             "label": "Mode",
             "format": "text",
             "visibleWhen": {
@@ -1054,6 +1196,13 @@
             "visibleWhen": {
               "bind": "x.lectrosonics.slotPresent"
             }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mode",
+            "label": "Compatibility mode",
+            "format": "text",
+            "region": "detail"
           },
           {
             "type": "indicator",
@@ -1398,12 +1547,6 @@
             "label": "Audio"
           },
           {
-            "type": "value",
-            "bind": "x.lectrosonics.txName",
-            "label": "Transmitter",
-            "format": "text"
-          },
-          {
             "type": "indicator",
             "bind": "x.lectrosonics.link",
             "label": "Link",
@@ -1431,6 +1574,13 @@
             "type": "battery",
             "bind": "battery",
             "label": "Battery"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.txName",
+            "label": "Transmitter",
+            "format": "text",
+            "region": "detail"
           },
           {
             "type": "value",
@@ -1673,6 +1823,16 @@
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.modeShort",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.diversityMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.link",
       "scope": "channel",
       "op": "merge"
@@ -1818,6 +1978,21 @@
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.audioClip",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input1Label",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.input2Label",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.input1Name",
       "scope": "channel",
       "op": "merge"
@@ -1928,11 +2103,6 @@
       "op": "replace"
     },
     {
-      "key": "x.lectrosonics.audioClip",
-      "scope": "channel",
-      "op": "merge"
-    },
-    {
       "key": "x.lectrosonics.inputTrim",
       "scope": "channel",
       "op": "merge"
@@ -1999,11 +2169,6 @@
     },
     {
       "key": "x.lectrosonics.squelchBypass",
-      "scope": "channel",
-      "op": "merge"
-    },
-    {
-      "key": "x.lectrosonics.diversityMode",
       "scope": "channel",
       "op": "merge"
     },

@@ -194,3 +194,21 @@ test('a change of user groups on the unit is fetched', () =>
     fake.state.mf.groupCounter += 1;
     await new Promise((resolve) => d.on('ug', (ug) => ug[1].frequencies[0] === 520_000 && resolve()));
   }));
+
+test('diversity is set per pair of channels, and the other pair keeps its mode', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[2].rx.diversity = 2;
+    fake.state.channels[3].rx.diversity = 2;
+    await d.poll('pollrx');
+    const rx = await d.setDiversity(2, 1);
+    assert.ok(fake.log.includes('rxdivmode(*)={1,2}'), 'one value per pair; pair 2 keeps frequency diversity');
+    assert.deepEqual(rx.map((r) => r.diversity), [1, 1, 2, 2]);
+    await assert.rejects(d.setDiversity(1, 7), /does not exist/);
+  }));
+
+test('diversity labels follow the hardware: vector on current units, ratio on the first generation', () => {
+  assert.deepEqual([...dsqd.diversityModes('DSQD-1')], ['Switched', 'Vector', 'Frequency']);
+  assert.deepEqual([...dsqd.diversityModes('DSQD-0')], ['Switched', 'Ratio', 'Frequency']);
+  assert.deepEqual([1, 2, 3, 4].map(dsqd.pairLeader), [1, 1, 3, 3]);
+});

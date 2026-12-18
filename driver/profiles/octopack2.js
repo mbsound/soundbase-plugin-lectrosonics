@@ -24,6 +24,7 @@ import {
   snapKhz,
   valueReader,
   productId,
+  shortMode,
 } from './common.js';
 
 const KEY = 'octopack2';
@@ -80,6 +81,7 @@ export function reportRx(emit, rx, fast) {
   }));
   emit('channelName', perChannel(rx, (r, i) => (fast?.[i]?.present ? r.name : '')));
   emit(X('mode'), perChannel(rx, (r, i) => (fitted(i) ? op.compatLabel(r.compat, r.block) : '')));
+  emit(X('modeShort'), perChannel(rx, (r, i) => (fitted(i) ? shortMode(op.compatLabel(r.compat, r.block)) : '')));
   emit(X('moduleType'), perChannel(rx, (r, i) => (fast?.[i]?.present ? op.moduleType(r.block) : '')));
   emit(X('moduleBand'), perChannel(rx, (r, i) => (fast?.[i]?.present ? r.block : '')));
   emit(X('moduleId'), perChannel(rx, (r, i) => (fast?.[i]?.present ? r.moduleId : '')));
@@ -126,7 +128,7 @@ export function reportAux(emit, aux) {
   emit(X('moduleFirmware'), perChannel(Array.from({ length: op.CHANNELS }), (_, i) => aux[Math.floor(i / 2)] ?? ''));
 }
 
-const CHANNEL_KEYS = [
+const CHANNEL_KEYS = ['modeShort', 
   'slotPresent',
   'moduleType',
   'moduleBand',
@@ -174,9 +176,10 @@ const PRODUCT = {
       { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF' },
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
       { type: 'value', bind: X('moduleType'), label: 'Module', format: 'text' },
-      { type: 'value', bind: X('mode'), label: 'Mode', format: 'text', visibleWhen: fittedOnly },
+      { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text', visibleWhen: fittedOnly },
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success', visibleWhen: fittedOnly },
       { type: 'value', bind: X('antenna'), label: 'Antenna', format: 'text', visibleWhen: fittedOnly },
+      { type: 'value', bind: X('mode'), label: 'Compatibility mode', format: 'text', region: 'detail' },
       { type: 'indicator', bind: X('slotPresent'), label: 'Module fitted', tone: 'success', region: 'detail' },
       { type: 'value', bind: 'frequency', format: 'frequency', unit: 'MHz', visibleWhen: fittedOnly },
       { type: 'battery', bind: 'battery', label: 'Battery', visibleWhen: fittedOnly },

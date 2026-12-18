@@ -19,6 +19,7 @@ import {
   clamp,
   valueReader,
   productId,
+  shortMode,
 } from './common.js';
 
 const KEY = 'ifbt2';
@@ -41,6 +42,7 @@ export function reportMain(emit, page) {
   emit('channelName', perChannel(channels, (c) => c.name));
   emit('mute', perChannel(channels, (c) => c.mute));
   emit(X('mode'), perChannel(channels, (c) => ifbt2.compatLabel(c.compat)));
+  emit(X('modeShort'), perChannel(channels, (c) => shortMode(ifbt2.compatLabel(c.compat))));
   emit(X('rfEnabled'), perChannel(channels, (c) => c.rfOn));
   emit(X('rfPower'), perChannel(channels, (c) => ifbt2.powerLabel(c.power)));
   emit(X('audioClip'), perChannel(channels, (c) => c.clip && !c.mute));
@@ -65,7 +67,7 @@ export function reportMain(emit, page) {
   emit(X('testToneLevel'), ifbt2.toneLevelLabel(frame.tone.level));
 }
 
-const CHANNEL_KEYS = ['mode', 'rfEnabled', 'rfPower', 'audioClip', 'inputTrim', 'inputType', 'rolloff', 'phase', 'groupTuning', 'receiverType', 'receiverBlock', 'receiverName', 'receiverBattery', 'receiverPanelLock'];
+const CHANNEL_KEYS = ['modeShort', 'mode', 'rfEnabled', 'rfPower', 'audioClip', 'inputTrim', 'inputType', 'rolloff', 'phase', 'groupTuning', 'receiverType', 'receiverBlock', 'receiverName', 'receiverBattery', 'receiverPanelLock'];
 const DEVICE_KEYS = ['testTones', 'band', 'testToneEnabled', 'testToneFrequency', 'testToneLevel'];
 
 const PRODUCT = {
@@ -80,12 +82,13 @@ const PRODUCT = {
     meterStyle: 'bar',
     channel: [
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
-      { type: 'value', bind: X('mode'), label: 'Mode', format: 'text' },
+      { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text' },
       { type: 'value', bind: X('rfPower'), label: 'RF power', format: 'text' },
-      { type: 'indicator', bind: X('rfEnabled'), label: 'RF on', tone: 'success' },
+      { type: 'indicator', bind: X('rfEnabled'), label: 'RF', tone: 'success' },
       { type: 'indicator', bind: X('audioClip'), label: 'Clip', tone: 'destructive' },
       { type: 'indicator', bind: 'mute', label: 'Mute', tone: 'warning' },
       { type: 'value', bind: 'frequency', format: 'frequency', unit: 'MHz' },
+      { type: 'value', bind: X('mode'), label: 'Compatibility mode', format: 'text', region: 'detail' },
       { type: 'value', bind: X('inputType'), label: 'Input', format: 'text', region: 'detail' },
       { type: 'value', bind: X('inputTrim'), label: 'Input trim', unit: 'dB', format: 'integer', region: 'detail' },
       { type: 'value', bind: X('rolloff'), label: 'Rolloff', format: 'text', region: 'detail' },

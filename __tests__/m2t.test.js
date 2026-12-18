@@ -7,7 +7,7 @@ import { HttpError } from '@soundbase/plugin-shell';
 import * as m2t from '../driver/models/m2t.js';
 import { M2tDevice } from '../driver/models/m2t-device.js';
 import { FakeM2t, defaultState, buildPage } from '../driver/fake/fake-m2t.js';
-import profile from '../driver/profiles/m2t.js';
+import profile, { reportChannels } from '../driver/profiles/m2t.js';
 import { X } from '../driver/profiles/common.js';
 
 const hexOf = (buf) => Buffer.from(buf).toString('hex').toUpperCase();
@@ -409,7 +409,34 @@ test('every property binds a declared state key, and the layout binds only decla
     if (root === 'connection') continue;
     assert.ok(declared.has(root), n.bind);
   }
-  assert.deepEqual(Object.keys(VALID).sort(), profile.properties().map((p) => p.id).sort(), 'every property is exercised');
+  assert.deepEqual(Object.keys(VALID).sort(), [...new Set(profile.properties().map((p) => p.id))].sort(), 'every property is exercised');
+});
+
+test('the four inputs are named for the channel they feed: A1, A2 on channel 1, B1, B2 on channel 2', () => {
+  const props = profile.properties();
+  const label = (id, ch) => props.find((p) => p.id === id && p.channelIndex === ch)?.label;
+  assert.equal(label('input1Name', 1), 'Input A1 name');
+  assert.equal(label('input2Name', 1), 'Input A2 name');
+  assert.equal(label('input1Name', 2), 'Input B1 name');
+  assert.equal(label('input2Trim', 2), 'Input B2 trim');
+  const emitted = new Map();
+  reportChannels((k, v) => emitted.set(k, v), defaultState().channels.map(() => ({
+    frequencyKhz: 512000, name: 'X', compat: 0, rfOn: true, pllLock: true, powerIndex: 0,
+    inputs: [{ meterDb: -20, clip: false, mute: false }, { meterDb: -20, clip: true, mute: false }],
+  })));
+  assert.deepEqual(emitted.get('x.lectrosonics.input1Label').channels, { 1: 'A1', 2: 'B1' });
+  assert.deepEqual(emitted.get('x.lectrosonics.input2Label').channels, { 1: 'A2', 2: 'B2' });
+  assert.deepEqual(emitted.get('x.lectrosonics.audioClip').channels, { 1: true, 2: true }, 'one clip light for either input');
+  const meters = profile.manifest.product.layout.channel.filter((n) => n.type === 'meter');
+  assert.deepEqual(meters.map((n) => n.labelFrom.bind), ['x.lectrosonics.input1Label', 'x.lectrosonics.input2Label']);
+});
+
+test('the input level is offered only while the input is analog; trim stays for Dante', () => {
+  for (const p of profile.properties().filter((x) => /^input[12](Level|Trim)$/.test(x.id))) {
+    const n = p.id[5];
+    if (p.id.endsWith('Level')) assert.deepEqual(p.visibleWhen, { property: `input${n}Type`, in: ['Analog'] });
+    else assert.equal(p.visibleWhen, undefined);
+  }
 });
 
 test('every property applies against the unit and reports the read-back', () =>

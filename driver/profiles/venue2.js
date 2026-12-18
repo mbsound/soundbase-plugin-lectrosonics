@@ -22,6 +22,7 @@ import {
   clamp,
   valueReader,
   productId,
+  shortMode,
 } from './common.js';
 
 const KEY = 'venue2';
@@ -88,6 +89,7 @@ export function reportRx(emit, rx, fast) {
   emit('frequency', { channels: freq });
   emit('channelName', perChannel(rx, (r, i) => (present(fast, i) ? r.name : '')));
   emit(X('mode'), perChannel(rx, (r, i) => (present(fast, i) ? v2.compatLabel(r.compat) : '')));
+  emit(X('modeShort'), perChannel(rx, (r, i) => (present(fast, i) ? shortMode(v2.compatLabel(r.compat)) : '')));
   emit(X('rxBlock'), perChannel(rx, (r, i) => (present(fast, i) ? r.block : '')));
   emit(X('pilotBlock'), perChannel(rx, (r, i) => (present(fast, i) ? (fast[i].scanning ? r.pilotBlockStored : r.pilotBlock) : '')));
   emit(X('audioLevel'), perChannel(rx, (r) => r.audioLevel));
@@ -125,7 +127,7 @@ function reportEvents(emit, d, events) {
   if (events.fd) reportFd(emit, fd);
 }
 
-const CHANNEL_KEYS = [
+const CHANNEL_KEYS = ['modeShort', 
   'mode',
   'link',
   'txName',
@@ -168,13 +170,14 @@ const PRODUCT = {
     channel: [
       { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF' },
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
-      { type: 'value', bind: X('mode'), label: 'Mode', format: 'text' },
-      { type: 'value', bind: X('txName'), label: 'Transmitter', format: 'text' },
+      { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text' },
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success' },
       { type: 'value', bind: X('antenna'), label: 'Antenna', format: 'text' },
       { type: 'indicator', bind: 'mute', label: 'Mute', tone: 'warning' },
       { type: 'value', bind: 'frequency', format: 'frequency', unit: 'MHz' },
       { type: 'battery', bind: 'battery', label: 'Battery' },
+      { type: 'value', bind: X('txName'), label: 'Transmitter', format: 'text', region: 'detail' },
+      { type: 'value', bind: X('mode'), label: 'Compatibility mode', format: 'text', region: 'detail' },
       { type: 'indicator', bind: X('slotPresent'), label: 'Module fitted', tone: 'success', region: 'detail' },
       { type: 'value', bind: X('rxBlock'), label: 'Module block', format: 'text', region: 'detail' },
       { type: 'value', bind: X('pilotBlock'), label: 'Pilot block', format: 'text', region: 'detail' },

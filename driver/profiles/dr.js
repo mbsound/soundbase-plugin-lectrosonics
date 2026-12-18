@@ -151,12 +151,13 @@ const PRODUCT = {
     channel: [
       { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF' },
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
-      { type: 'value', bind: X('txName'), label: 'Transmitter', format: 'text' },
+
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success' },
       { type: 'value', bind: X('antenna'), label: 'Antenna', format: 'text' },
       { type: 'indicator', bind: 'mute', label: 'Mute', tone: 'warning' },
       { type: 'value', bind: 'frequency', format: 'frequency', unit: 'MHz' },
       { type: 'battery', bind: 'battery', label: 'Battery' },
+      { type: 'value', bind: X('txName'), label: 'Transmitter', format: 'text', region: 'detail' },
       { type: 'value', bind: X('batteryVolts'), label: 'Battery voltage', unit: 'V', format: 'text', region: 'detail' },
       { type: 'value', bind: X('batteryTimer'), label: 'Battery timer', format: 'text', region: 'detail' },
       { type: 'value', bind: X('batteryWarning'), label: 'Battery', format: 'text', region: 'detail' },
