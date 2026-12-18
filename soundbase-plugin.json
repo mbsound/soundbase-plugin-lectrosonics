@@ -963,7 +963,22 @@
             "type": "meter",
             "bind": "meters.rf1",
             "metric": "RF_LEVEL",
-            "label": "RF"
+            "label": "RF",
+            "labelFrom": {
+              "bind": "x.lectrosonics.rfLabel"
+            }
+          },
+          {
+            "type": "meter",
+            "bind": "meters.rf2",
+            "metric": "RF_LEVEL",
+            "label": "RF 2",
+            "labelFrom": {
+              "bind": "x.lectrosonics.rf2Label"
+            },
+            "visibleWhen": {
+              "bind": "x.lectrosonics.diversityPaired"
+            }
           },
           {
             "type": "meter",
@@ -2293,6 +2308,11 @@
     },
     {
       "key": "x.lectrosonics.squelchBypass",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.rf2Label",
       "scope": "channel",
       "op": "merge"
     },

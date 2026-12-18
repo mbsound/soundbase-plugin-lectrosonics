@@ -41,11 +41,26 @@ function batteryWarning(f) {
 const present = (fast, i) => !!fast?.[i]?.present;
 const live = (fast, i) => present(fast, i) && fast[i].powered && fast[i].link;
 
-export function reportFast(emit, fast) {
+// In Ratio diversity a slot pair (1+2, 3+4, 5+6) is one receiver: both cards
+// show the pair's two signal levels, one per module, and the first slot's audio
+// and transmitter.
+const RATIO = v2.DIVERSITY.indexOf('Ratio');
+const leaderOf = (i) => i - (i % 2);
+const pairedIn = (fast, rx) => (i) => rx?.[leaderOf(i)]?.diversityMode === RATIO && present(fast, leaderOf(i)) && present(fast, leaderOf(i) + 1);
+
+export function reportFast(emit, fast, rx) {
+  const paired = pairedIn(fast, rx);
+  const rfOf = (j) => (present(fast, j) && fast[j].powered ? fast[j].rfDbm : undefined);
   emit('meters', {
     timestamp: Date.now(),
     channels: Object.fromEntries(
       fast.map((f, i) => {
+        if (paired(i)) {
+          const a = fast[leaderOf(i)];
+          const pair = { rf1: rfOf(leaderOf(i)), rf2: rfOf(leaderOf(i) + 1) };
+          if (!a.powered || !(live(fast, leaderOf(i)) || live(fast, leaderOf(i) + 1))) return [i + 1, { ...pair, txOn: false, pllLocked: a.pllLock }];
+          return [i + 1, { ...pair, af: a.audioDb - 5, afPeak: a.audioRaw > v2.AUDIO_CLIP, txOn: true, pllLocked: a.pllLock }];
+        }
         if (!present(fast, i) || !f.powered) return [i + 1, {}];
         if (!f.link) return [i + 1, { rf1: f.rfDbm, txOn: false, pllLocked: f.pllLock }];
         return [
@@ -69,7 +84,10 @@ export function reportFast(emit, fast) {
   emit(X('slotPresent'), perChannel(fast, (f) => !!f.present));
   emit(X('powered'), perChannel(fast, (f) => !!f.present && f.powered));
   emit(X('link'), perChannel(fast, (f, i) => live(fast, i)));
-  emit(X('antenna'), perChannel(fast, (f, i) => (live(fast, i) ? (f.diversity === 1 ? 'A' : 'B') : '')));
+  emit(X('antenna'), perChannel(fast, (f, i) => (paired(i) ? 'Ratio' : live(fast, i) ? (f.diversity === 1 ? 'A' : 'B') : '')));
+  emit(X('diversityPaired'), perChannel(fast, (f, i) => paired(i)));
+  emit(X('rfLabel'), perChannel(fast, (f, i) => (paired(i) ? `Slot ${leaderOf(i) + 1}` : 'RF')));
+  emit(X('rf2Label'), perChannel(fast, (f, i) => (paired(i) ? `Slot ${leaderOf(i) + 2}` : '')));
   emit(X('pilotTone'), perChannel(fast, (f, i) => live(fast, i) && f.pilotTone));
   emit(X('squelchBypass'), perChannel(fast, (f) => !!f.squelchBypass));
   emit(X('phase'), perChannel(fast, (f) => (f.phaseInverted ? 'Inverted' : 'Normal')));
@@ -196,7 +214,7 @@ const reportModules = (emit, modules) => emit(X('moduleHardware'), perChannel(mo
 function reportEvents(emit, d, events) {
   if (!events) return;
   const { fast, rx, tx, fd } = d.state;
-  if (events.fast) reportFast(emit, fast);
+  if (events.fast || events.rx) reportFast(emit, fast, rx);
   if (events.rx) reportRx(emit, rx, fast);
   if (events.rx || events.ug) reportGroups(emit, rx, d.state.ug);
   if (events.tx || events.rx) if (tx) reportTx(emit, tx, rx, fast);
@@ -231,6 +249,9 @@ const CHANNEL_KEYS = ['modeShort',
   'slotPresent',
   'squelchBypass',
   'diversityMode',
+  'diversityPaired',
+  'rfLabel',
+  'rf2Label',
   'pilotTone',
   'pilotBlock',
   'rxBlock',
@@ -251,7 +272,9 @@ const PRODUCT = {
   layout: {
     meterStyle: 'bar',
     channel: [
-      { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF' },
+      // one level per slot; in Ratio diversity both levels of the slot pair
+      { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF', labelFrom: { bind: X('rfLabel') } },
+      { type: 'meter', bind: 'meters.rf2', metric: 'RF_LEVEL', label: 'RF 2', labelFrom: { bind: X('rf2Label') }, visibleWhen: { bind: X('diversityPaired') } },
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
       { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text' },
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success' },
@@ -314,13 +337,14 @@ export default {
   createSimulator: () => new FakeVenue2(),
 
   subscribe(d, emit) {
-    d.on('fast', (fast) => reportFast(emit, fast));
+    d.on('fast', (fast) => reportFast(emit, fast, d.state.rx));
     d.on('ug', (ug) => {
       reportGroups(emit, d.state.rx, ug);
       reportGroupLists(emit, ug);
     });
     d.on('rx', (rx) => {
       reportRx(emit, rx, d.state.fast);
+      if (d.state.fast) reportFast(emit, d.state.fast, rx);
       reportGroups(emit, rx, d.state.ug);
       if (d.state.tx) reportTx(emit, d.state.tx, rx, d.state.fast);
     });
@@ -331,7 +355,7 @@ export default {
 
   reportAll(d, emit) {
     const { fast, rx, tx, fd, modules } = d.state;
-    if (fast) reportFast(emit, fast);
+    if (fast) reportFast(emit, fast, rx);
     if (rx) reportRx(emit, rx, fast);
     reportGroups(emit, rx, d.state.ug);
     reportGroupLists(emit, d.state.ug);

@@ -554,3 +554,20 @@ test('battery timer reset and step size; a narrowband block keeps the frequency 
     await profile.apply(d, { propertyId: 'txBlock', channelIndex: 3, value: 'Wideband' }, emit);
     assert.ok(fake.log.includes('txblock(3)="A1"'));
   }));
+
+test('in Ratio diversity both cards of a slot pair show both slot levels; Switched shows one', async () => {
+  const { reportFast: rf } = await import('../driver/profiles/venue2.js');
+  const slot = (rfDbm, extra = {}) => ({ present: true, powered: true, link: true, rfDbm, audioDb: -20, audioRaw: 0, diversity: 1, pllLock: true, batteryVolts: 1.5, batteryTimerMin: 0, batteryPercent: 80, battWarn: 0, ...extra });
+  const fast = [slot(-60), slot(-70), slot(-55), slot(-65), { present: false }, { present: false }];
+  const rx = [{ diversityMode: 1 }, { diversityMode: 1 }, { diversityMode: 0 }, { diversityMode: 0 }, {}, {}];
+  const seen = new Map();
+  rf((k, v) => seen.set(k, v), fast, rx);
+  const m = seen.get('meters').channels;
+  assert.deepEqual([m[1].rf1, m[1].rf2, m[2].rf1, m[2].rf2], [-60, -70, -60, -70]);
+  assert.equal(m[3].rf1, -55);
+  assert.equal(m[3].rf2, undefined);
+  const X = (k) => seen.get(`x.lectrosonics.${k}`).channels;
+  assert.deepEqual([X('diversityPaired')[1], X('diversityPaired')[2], X('diversityPaired')[3]], [true, true, false]);
+  assert.deepEqual([X('rfLabel')[1], X('rf2Label')[1], X('rfLabel')[3]], ['Slot 1', 'Slot 2', 'RF']);
+  assert.equal(X('antenna')[2], 'Ratio');
+});
