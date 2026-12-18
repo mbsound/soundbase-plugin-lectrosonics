@@ -86,7 +86,7 @@ test('simulated units carry no host, so SoundBase does not see them as one addre
   process.env.SB_LECTRO_SIMULATE = '1';
   try {
     const devices = (await discoverDevices({})).filter((d) => d.id.startsWith('sim:'));
-    assert.equal(devices.length, 6);
+    assert.equal(devices.length, 5);
     for (const d of devices) {
       assert.equal(d.transport.host, undefined, d.id);
       assert.equal(d.config, undefined, `${d.id} brings no address config`);

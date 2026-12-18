@@ -9,8 +9,8 @@ import { PROFILES } from '../driver/profiles/index.js';
 
 const withGroups = PROFILES.filter((p) => p.properties().some((x) => x.id === 'groupTuning'));
 
-test('the models with group tuning are the DSQD, IFBT2, OctoPack2 and Venue 2', () => {
-  assert.deepEqual(withGroups.map((p) => p.key).sort(), ['dsqd', 'ifbt2', 'octopack2', 'venue2']);
+test('the models with group tuning are the DSQD, IFBT2 and Venue 2', () => {
+  assert.deepEqual(withGroups.map((p) => p.key).sort(), ['dsqd', 'ifbt2', 'venue2']);
 });
 
 for (const profile of withGroups) {

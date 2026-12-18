@@ -98,7 +98,7 @@ process.stdout.write(
     restarted ? 'Code changes are live now.' : 'SoundBase is not running this plugin yet.',
     'In SoundBase:',
     '  - first install: open Plugins and enable (or reload) "Lectrosonics Wireless"',
-    '  - simulated units: plugin settings → tick "Simulate units"; all six models then appear when adding a device',
+    '  - simulated units: plugin settings → tick "Simulate units"; all five models then appear when adding a device',
     '  - after a layout or state-key change: reload the plugin in Plugins, then remove and re-add the device',
     '',
   ].join('\n'),

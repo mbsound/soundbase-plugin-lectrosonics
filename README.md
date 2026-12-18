@@ -14,7 +14,6 @@ simulated units; none has yet been run against real hardware.**
 | M2T, M2T-X (all variants) | 2 | input meters, clip, RF on, power, mode, beltpack settings | frequency, name, mute, RF on, RF power, mode, per-input name, mute, type, level, trim, phase |
 | IFBT2.0 (all variants) | 2 | audio meter, RF on, power, mode, receiver type and block | frequency, name, mute, RF on, RF power, mode, group, input type and trim, rolloff, phase, test tone |
 | Venue 2 (VRM2WB) | 6 slots | RF and audio meters, link, battery, transmitter, mode, pilot | frequency, name, mute, power, mode, diversity, squelch, group, talkback, output level, SmartNR, phase, panel lock, antenna power |
-| OctoPack2 | 8 (4 modules) | RF and audio meters, link, battery, mode | frequency, name, power, mode, phase, SmartNR, squelch, output level |
 | DR | 6 slots | RF and audio meters, link, battery, transmitter, output type | frequency, name, mute, power, output and monitor levels |
 
 The DSR4, DSR, DCR822 and the original Venue connect by USB only and are not

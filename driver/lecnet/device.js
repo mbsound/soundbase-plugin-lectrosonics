@@ -30,7 +30,7 @@ import { LecnetError, buildSet } from './reply.js';
 
 const DEFAULT_POLL_GAP_MS = 40;
 const DEFAULT_IDENTITY = Object.freeze(['serial', 'version', 'hversion']);
-/** 'a DSQD', 'an IFBT2', 'an M2T', 'an OctoPack2'. */
+/** 'a DSQD', 'an IFBT2', 'an M2T'. */
 export const withArticle = (name) => `${/^[aeiou]/i.test(name) || /^[FHLMNRSX][A-Z0-9]/.test(name) ? 'an' : 'a'} ${name}`;
 
 export class LecnetDevice extends EventEmitter {
