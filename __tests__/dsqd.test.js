@@ -353,3 +353,22 @@ test('the unit shows its outputs: analog with Dante, or analog with AES3', () =>
   assert.equal(dsqd.outputsOf('DSQD'), 'Analog + Dante');
   assert.equal(dsqd.outputsOf('DSQD/AES3'), 'Analog + AES3');
 });
+
+test('the channel carrying another channel\'s talkback shows TBO, lit only while the talk switch is held', async () => {
+  const { reportFast } = await import('../driver/profiles/dsqd.js');
+  const fast = [0, 1, 2, 3].map(() => ({ link: true, pllLock: true, antennaA: true, rssiRaw: 120, rfDbm: -77, audioDb: -20, audioPeakDb: -10, batteryPercent: 50, batteryVolts: 1.4, batteryTimerMin: 10, txMute: false, keysMatch: true, talkbackActive: false, scanning: false }));
+  const rx = [
+    { diversity: 0, powered: true, talkback: true, talkbackOutput: 3 },
+    { diversity: 0, powered: true, talkback: true, talkbackOutput: 4 },
+    { diversity: 0, powered: true, talkback: false, talkbackOutput: 4 },
+    { diversity: 0, powered: true, talkback: false, talkbackOutput: 1 },
+  ];
+  const seen = new Map();
+  reportFast((k, v) => seen.set(k, v), fast, rx);
+  assert.deepEqual(seen.get('x.lectrosonics.talkbackFrom').channels, { 1: '', 2: '', 3: 'Ch 1', 4: 'Ch 2' });
+  assert.deepEqual(seen.get('x.lectrosonics.talkbackOutActive').channels, { 1: false, 2: false, 3: false, 4: false }, 'unlit until a switch is held');
+  fast[0].talkbackActive = true;
+  reportFast((k, v) => seen.set(k, v), fast, rx);
+  assert.deepEqual(seen.get('x.lectrosonics.talkbackOutActive').channels, { 1: false, 2: false, 3: true, 4: false });
+  assert.equal(seen.get('meters').channels[3].rf1, -77, 'channel 3 keeps receiving');
+});

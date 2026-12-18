@@ -108,6 +108,15 @@
             "tone": "success"
           },
           {
+            "type": "indicator",
+            "bind": "x.lectrosonics.talkbackOutActive",
+            "label": "TBO",
+            "tone": "warning",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.talkbackFrom"
+            }
+          },
+          {
             "type": "value",
             "bind": "x.lectrosonics.antenna",
             "label": "Antenna",
@@ -238,6 +247,16 @@
             "label": "Talkback",
             "tone": "warning",
             "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.talkbackFrom",
+            "label": "Carries talkback of",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.talkbackFrom"
+            }
           },
           {
             "type": "value",
@@ -1912,6 +1931,16 @@
     },
     {
       "key": "x.lectrosonics.talkbackOutput",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.talkbackFrom",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.talkbackOutActive",
       "scope": "channel",
       "op": "merge"
     },

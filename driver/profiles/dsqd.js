@@ -79,6 +79,14 @@ export function reportFast(emit, fast, rx) {
   emit(X('batteryTimer'), perChannel(fast, (f, i) => (live(i) ? hhmm(f.batteryTimerMin) : '')));
   emit(X('batteryWarning'), perChannel(fast, (f, i) => (live(i) ? batteryWarning(f) : '')));
   emit(X('talkbackActive'), perChannel(fast, (f) => f.talkbackActive));
+  // The channel whose output carries another channel's talkback: "TBO", lit
+  // while that transmitter's talk switch is held. The rest of the time the
+  // output carries its own channel's audio.
+  if (rx) {
+    const sources = (ch) => rx.map((r, i) => i).filter((i) => rx[i].talkback && rx[i].powered && rx[i].talkbackOutput === ch && i + 1 !== ch);
+    emit(X('talkbackFrom'), perChannel(fast, (f, i) => sources(i + 1).map((s) => `Ch ${s + 1}`).join(', ')));
+    emit(X('talkbackOutActive'), perChannel(fast, (f, i) => sources(i + 1).some((s) => fast[s].talkbackActive)));
+  }
   emit(X('scanning'), perChannel(fast, (f) => f.scanning));
 }
 
@@ -169,7 +177,7 @@ function talkbackBlocked(rx, ch) {
 
 const reportTt = (emit, tt) => emit(X('testTone'), perChannel(tt, (on) => on));
 
-const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'batteryType', 'talkbackOutput', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
+const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'groupChannel', 'groupEntry', 'batteryType', 'talkbackOutput', 'talkbackFrom', 'talkbackOutActive', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
 
 const PRODUCT = {
   deviceTypeId: productId(KEY),
@@ -188,6 +196,7 @@ const PRODUCT = {
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
       { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text' },
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success' },
+      { type: 'indicator', bind: X('talkbackOutActive'), label: 'TBO', tone: 'warning', visibleWhen: { bind: X('talkbackFrom') } },
       { type: 'value', bind: X('antenna'), label: 'Antenna', format: 'text' },
       { type: 'value', bind: X('groupChannel'), label: 'Group', format: 'text', visibleWhen: { bind: X('groupChannel') } },
       { type: 'indicator', bind: 'mute', label: 'Mute', tone: 'warning' },
@@ -207,6 +216,7 @@ const PRODUCT = {
       { type: 'value', bind: X('smartNr'), label: 'SmartNR', format: 'text', region: 'detail' },
       { type: 'value', bind: X('groupTuning'), label: 'Group', format: 'text', region: 'detail' },
       { type: 'indicator', bind: X('talkbackActive'), label: 'Talkback', tone: 'warning', region: 'detail' },
+      { type: 'value', bind: X('talkbackFrom'), label: 'Carries talkback of', format: 'text', region: 'detail', visibleWhen: { bind: X('talkbackFrom') } },
       { type: 'value', bind: X('talkbackOutput'), label: 'Talkback output', format: 'text', region: 'detail', visibleWhen: { bind: X('talkback') } },
       { type: 'indicator', bind: X('testTone'), label: 'Test tone', tone: 'warning', region: 'detail' },
       { type: 'indicator', bind: X('scanning'), label: 'Scanning', tone: 'warning', region: 'detail' },
