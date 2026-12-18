@@ -380,31 +380,188 @@ test('every property binds a declared state key, and every reported key is decla
 
 test('every property applies against the simulated frame and reports the read-back', () =>
   withUnit(async (d, fake) => {
+    fake.state.mf.transmitterDocked = true;
     await d.open();
     const { out, emit } = recorder();
     const run = (propertyId, value, channelIndex) => profile.apply(d, { propertyId, value, channelIndex }, emit);
+    const ch = (key, n) => out.get(X(key))?.channels?.[n];
     const values = {
       deviceName: ['FOH CART', undefined, () => out.get('deviceName') === 'FOH CART'],
       channelName: ['LAV 3', 3, () => out.get('channelName').channels[3] === 'LAV 3'],
       frequency: [540.0124, 1, () => out.get('frequency').channels[1] === 540.0],
       mute: [true, 2, () => out.get('mute').channels[2] === true],
-      powered: [false, 4, () => out.get(X('powered')).channels[4] === false],
-      audioLevel: [99, 3, () => out.get(X('audioLevel')).channels[3] === 8],
-      monitorLevel: [-99, 1, () => out.get(X('monitorLevel')).channels[1] === -43],
+      powered: [false, 4, () => ch('powered', 4) === false],
+      smartNr: ['Full', 1, () => ch('smartNr', 1) === 'Full'],
+      phase: ['Inverted', 2, () => ch('phase', 2) === 'Inverted'],
+      audioLevel: [99, 3, () => ch('audioLevel', 3) === 8],
+      monitorLevel: [-99, 1, () => ch('monitorLevel', 1) === -43],
+      monitorMute: [true, 3, () => ch('monitorMute', 3) === true],
+      txSetName: ['LAV ONE', 1, () => ch('txSetName', 1) === 'LAV ONE'],
+      txSetGain: [99, 2, () => ch('txSetGain', 2) === 55],
+      txSetSwitch: ['Power', 3, () => ch('txSetSwitch', 3) === 'Power'],
+      txSetRolloff: ['150 Hz', 1, () => ch('txSetRolloff', 1) === '150 Hz'],
+      txSetPhase: ['Inverted', 1, () => ch('txSetPhase', 1) === 'Inverted'],
+      txSetBattery: ['Alkaline', 2, () => ch('txSetBattery', 2) === 'Alkaline'],
+      txSetBatteryAlarm: [90.4, 1, () => ch('txSetBatteryAlarm', 1) === 90],
+      txSetBacklight: ['5 min', 1, () => ch('txSetBacklight', 1) === '5 min'],
+      txSetAutoOn: [true, 1, () => ch('txSetAutoOn', 1) === true],
+      txSetPanelLock: [true, 2, () => ch('txSetPanelLock', 2) === true],
+      txTransfer: ['Send settings', 1, () => ch('txTransfer', 1) === '—' && /^Send settings: done \d\d:\d\d$/.test(ch('txTransferResult', 1))],
+      output12: ['AES', undefined, () => out.get(X('output12')) === 'AES'],
+      output34: ['AES', undefined, () => out.get(X('output34')) === 'AES'],
+      output56: ['Analog', undefined, () => out.get(X('output56')) === 'Analog'],
+      sampleRate: ['96 kHz', undefined, () => out.get(X('sampleRate')) === '96 kHz' && out.get(X('aesSampleRate')) === 96_000],
+      aesClock: ['External', undefined, () => out.get(X('aesClock')) === 'External'],
+      clockTermination: [true, undefined, () => out.get(X('clockTermination')) === true],
+      panelLock: [true, undefined, () => out.get(X('panelLock')) === true],
+      lockLevel: ['Password', undefined, () => out.get(X('lockLevel')) === 'Password'],
+      lcdBacklight: ['50%', undefined, () => out.get(X('lcdBacklight')) === '50%'],
+      antennaPower: ['Antenna B', undefined, () => out.get(X('antennaPower')) === 'Antenna B'],
+      baud: ['115200', undefined, () => out.get(X('baud')) === '115200'],
     };
-    for (const p of profile.properties()) {
-      const [value, ch, check] = values[p.id] ?? assert.fail(`no test value for ${p.id}`);
-      await run(p.id, value, ch);
+    // the adapter answers allowScan itself
+    for (const p of profile.properties().filter((x) => x.access !== 'readOnly' && x.id !== 'allowScan')) {
+      const [value, n, check] = values[p.id] ?? assert.fail(`no test value for ${p.id}`);
+      await run(p.id, value, n);
       assert.ok(check(), `${p.id} reported its read-back`);
     }
-    assert.equal(fake.state.description, 'FOH CART');
-    assert.equal(fake.state.channels[0].rx.index, (540_000 - 537_600) / 25);
-    assert.equal(fake.state.channels[2].mainAttn, 0);
-    assert.equal(fake.state.channels[0].monitorAttn, 30);
-    assert.equal(fake.state.channels[0].rx.attnB, 13);
+    const s = fake.state;
+    assert.equal(s.description, 'FOH CART');
+    assert.equal(s.channels[0].rx.index, (540_000 - 537_600) / 25);
+    assert.equal(s.channels[2].mainAttn, 0);
+    assert.equal(s.channels[0].monitorAttn, 30);
+    assert.equal(s.channels[0].rx.attnB, 13);
+    assert.equal(s.channels[0].rx.smartNr, 2);
+    assert.equal(s.channels[1].tx[1].gain, 55);
+    assert.equal(s.channels[0].tx[1].batteryAlarmMin, 90);
+    assert.equal(s.channels[0].tx[0].name, 'LAV ONE', 'Send settings carried the staged settings to the transmitter');
+    assert.deepEqual(s.mf.outputTypes, [1, 1, 0]);
+    assert.equal(s.mf.backlight, 2);
+    assert.equal(s.mf.antennaPower, 2);
+    assert.equal(s.mf.baud, 115200);
+    assert.equal(s.mf.localClock, false);
     // out of the block: clamped to its edge
     await run('frequency', 900, 2);
     assert.equal(out.get('frequency').channels[2], 563.175);
+    // no alarm is 0 minutes on the way in and 599 on the wire
+    await run('txSetBatteryAlarm', 0, 1);
+    assert.equal(ch('txSetBatteryAlarm', 1), 0);
+    assert.ok(fake.log.some((l) => /^txbalert\(\*\)=\{599,/.test(l)));
+  }));
+
+test('every DR settings section starts collapsed', () => {
+  assert.ok(profile.propertyGroups.length > 0);
+  assert.deepEqual(profile.propertyGroups.filter((g) => g.collapsed !== true).map((g) => g.id), []);
+  const groups = new Set(profile.propertyGroups.map((g) => g.id));
+  for (const p of profile.properties()) if (p.group) assert.ok(groups.has(p.group), `${p.id} is in group ${p.group}`);
+});
+
+test('staged transmitter settings go out for all six slots, the others as the frame holds them', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[3].tx[1].gain = 30;
+    const staged = await d.setTxStaged(2, 'gain', 40);
+    assert.ok(fake.log.includes('txgain(*)={22,40,22,30,22,22}'), fake.log.filter((l) => l.startsWith('txgain')).join(' '));
+    assert.equal(staged[1].gain, 40);
+    await d.setTxStaged(1, 'batteryAlarmMin', 120);
+    assert.ok(fake.log.includes('txbalert(*)={119,238,238,238,238,238}'));
+    await d.setTxStaged(5, 'autoOn', true);
+    assert.ok(fake.log.includes('txautoon(*)={0,0,0,0,1,0}'));
+    await d.setTxName(4, 'BOOM TX');
+    assert.ok(fake.log.includes('txname(4)="BOOM TX"'));
+    assert.equal(d.state.txStaged[3].name, 'BOOM TX');
+    await assert.rejects(d.setTxStaged(6, 'gain', 10), /no receiver module/);
+    fake.pageFilter = (poll, hex) => (poll === 'polltxset2' ? null : hex);
+    await assert.rejects(d.setTxStaged(1, 'gain', 10), /did not answer polltxset2; nothing was changed/);
+    assert.ok(!fake.log.includes('txgain(*)={10,40,22,30,22,22}'));
+  }));
+
+test('receiver settings are written per slot and read back', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const rx = await d.setRx(4, 'phaseInverted', true);
+    assert.ok(fake.log.includes('rxphase(4)=1'));
+    assert.equal(rx[3].phaseInverted, true);
+    await d.setRx(1, 'monitorMute', true);
+    assert.ok(fake.log.includes('rxmonmute(1)=1'));
+    await d.setRx(2, 'smartNr', 0);
+    assert.ok(fake.log.includes('rxsmartnr(2)=0'));
+    const mf = await d.setFrame('outputType', 1, 2);
+    assert.ok(fake.log.includes('rxaudtype(2)=1'));
+    assert.deepEqual(mf.outputTypes, [0, 1, 1]);
+    await d.setFrame('sampleRate', 96_000);
+    assert.ok(fake.log.includes('samplerate=96000'));
+    await d.setFrame('backlight', 1);
+    assert.ok(fake.log.includes('lcdbl=1'));
+    await assert.rejects(d.setFrame('baud', 1234), /refused "baud=1234"/);
+  }));
+
+test('transfers: sending needs a transmitter on the key cable, getting needs the link', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { out, emit } = recorder();
+    const run = (value, channelIndex) => profile.apply(d, { propertyId: 'txTransfer', value, channelIndex }, emit).then(() => null, (e) => e);
+    let err = await run('Send settings', 1);
+    assert.equal(err?.status, 409);
+    assert.match(err.message, /key cable: connect it to the KEY port/);
+    assert.ok(!fake.log.some((l) => l.startsWith('txsendset')), 'nothing was sent');
+    fake.state.mf.transmitterDocked = true;
+    assert.equal(await run('Send key', 2), null);
+    assert.ok(fake.log.includes('txsendkey(2)'));
+    assert.match(out.get(X('txTransferResult')).channels[2], /^Send key: done/);
+    assert.equal(await run('Send frequency', 2), null);
+    assert.ok(fake.log.includes('txsendfreq(2)'));
+    err = await run('Get settings from transmitter', 4);
+    assert.match(err?.message ?? '', /no transmitter is linked to slot 4/);
+    fake.state.channels[0].tx[0].gain = 33;
+    assert.equal(await run('Get settings from transmitter', 1), null);
+    assert.ok(fake.log.includes('txsynch(1)'));
+    assert.equal(out.get(X('txSetGain')).channels[1], 33, 'the staged settings were read again');
+    err = await run('Send settings', 5);
+    assert.match(err?.message ?? '', /powered off/);
+    fake.transferFails = true;
+    err = await run('Send settings', 3);
+    assert.equal(err?.status, 409);
+    assert.match(err.message, /Send settings on slot 3 failed: check the key cable/);
+    assert.match(out.get(X('txTransferResult')).channels[3], /^Send settings: failed/);
+    assert.equal(out.get(X('txTransfer')).channels[3], '—');
+    assert.equal(await run('—', 3), null, 'the resting option does nothing');
+  }));
+
+test('a scan page: the fast block, a big-endian start index, then level bytes', () => {
+  const body = Buffer.from([0x01, 0x0e, 10, 20, 30]);
+  const page = dr.parseScanPage(hexOf(Buffer.concat([emptyFast(), body])));
+  assert.equal(page.start, 270);
+  assert.deepEqual(page.levels, [10, 20, 30]);
+  assert.equal(page.fast.length, 6);
+  assert.deepEqual(dr.scanRange(21), { startKhz: 536_600, stepKhz: 100, points: 276 });
+  assert.equal(dr.scanLevelDbm(0), -107);
+  assert.equal(dr.scanLevelDbm(200), -57);
+  assert.deepEqual(dr.scanSpan([21, 22]), { startKhz: 536_600, stepKhz: 100, points: 532 });
+});
+
+test('the scan runs on every powered module, fills one range, and stops', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    assert.deepEqual(profile.scan.geometry(d), { startKhz: 536_600, stepKhz: 100, points: 532 });
+    assert.equal(profile.scan.geometry(null).startKhz, 469_100, 'before a unit is known: every block');
+    await profile.scan.start(d);
+    assert.ok(fake.log.includes('rxscaninit(1)=1'));
+    assert.ok(!fake.log.includes('rxscaninit(5)=1'), 'the powered-off module is left alone');
+    assert.ok(fake.log.includes('rxscan(*)={1,1,1,1,0,0}'));
+    assert.equal(fake.state.channels[0].fast.scanning, true);
+    let levels;
+    for (let i = 0; i < 3; i++) levels = await profile.scan.read(d);
+    assert.equal(levels.length, 532);
+    const at = (khz) => levels[(khz - 536_600) / 100];
+    assert.ok(at(547_900) > -70, `the HOST carrier stands out: ${at(547_900)}`);
+    assert.ok(at(545_000) < -90, 'the floor elsewhere');
+    await profile.scan.stop(d);
+    assert.ok(fake.log.includes('rxscan(*)={0,0,0,0,0,0}'));
+    assert.equal(fake.state.channels[0].fast.scanning, false);
+    for (const c of fake.state.channels) c.powered = false;
+    await d.poll('pollmf');
+    await assert.rejects(profile.scan.start(d), (e) => e.status === 409 && /fit and power/.test(e.message));
   }));
 
 test('bad values are a 400', () =>
@@ -422,6 +579,11 @@ test('bad values are a 400', () =>
     await bad('audioLevel', null, 1);
     await bad('deviceName', 5);
     await bad('nonsense', 1, 1);
+    await bad('txSetSwitch', 'Turbo', 1);
+    await bad('txTransfer', 'Explode', 1);
+    await bad('lcdBacklight', '10%');
+    await bad('txSetGain', 'loud', 1);
+    await bad('output12', 'Optical');
   }));
 
 // --- a frame that misbehaves -------------------------------------------------

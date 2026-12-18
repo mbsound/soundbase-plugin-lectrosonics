@@ -1626,7 +1626,8 @@
         "name": true,
         "frequency": true,
         "mute": true,
-        "battery": true
+        "battery": true,
+        "spectrumAnalyzer": true
       },
       "traits": {
         "isReceiver": true,
@@ -2821,12 +2822,117 @@
       "op": "merge"
     },
     {
+      "key": "x.lectrosonics.txSetName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetGain",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetSwitch",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetRolloff",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetPhase",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetBattery",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetBatteryAlarm",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetBacklight",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetAutoOn",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txSetPanelLock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txTransfer",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.txTransferResult",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
       "key": "x.lectrosonics.aesSampleRate",
       "scope": "device",
       "op": "replace"
     },
     {
       "key": "x.lectrosonics.aesClock",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.lockLevel",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.lcdBacklight",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.output12",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.output34",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.output56",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.sampleRate",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.clockTermination",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.externalClock",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.txDocked",
       "scope": "device",
       "op": "replace"
     }

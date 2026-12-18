@@ -112,7 +112,7 @@ function writeFast(w, s) {
   for (const ch of s.channels) {
     const f = ch.fast;
     const on = ch.present && ch.powered;
-    const live = on && f.link;
+    const live = on && f.link && !f.scanning;
     const b = Buffer.alloc(dr.FAST_BYTES, 0);
     b.writeInt32LE(on ? f.rssiRaw : 0, 0);
     b.writeInt32LE(live && !ch.rx.mute ? f.audioRaw : 0, 8);
@@ -129,7 +129,7 @@ function writeFast(w, s) {
     b[25] = f.txKeyStored ? 1 : 0;
     b[26] = live && f.cookiesMatch ? 1 : 0;
     b[27] = live && f.unsquelched ? 1 : 0;
-    b[28] = f.scanning ? 1 : 0;
+    b[28] = on && f.scanning ? 1 : 0;
     b[29] = live ? f.battWarn : 0;
     b[30] = live ? f.batteryPercent : 0;
     w.raw(b);
@@ -225,6 +225,31 @@ export function buildPage(poll, s) {
 // --- the server ---------------------------------------------------------------
 
 const PAGES = new Set(Object.keys(dr.BODY_BYTES));
+/** Points a scan page carries: a module's buffer arrives over a few pages. */
+const SCAN_CHUNK = 100;
+
+/**
+ * What a module's scan finds in its block: a floor around -100 dBm, its own
+ * channel's carrier and a few strangers. Level bytes, dBm = byte / 4 - 107.
+ */
+export function moduleSpectrum(s, ch) {
+  const range = dr.scanRange(s.channels[ch - 1].rx.block);
+  if (!range) return [];
+  const carriers = s.channels
+    .filter((c) => c.present && dr.blockRange(c.rx.block))
+    .map((c) => dr.indexToKhz(c.rx.block, c.rx.storedIndex))
+    .concat([range.startKhz + 7_300, range.startKhz + 18_150])
+    .map((khz, k) => ({ khz, dbm: -55 - ((k * 7) % 15) }));
+  return Array.from({ length: range.points }, (_, i) => {
+    const khz = range.startKhz + i * range.stepKhz;
+    let dbm = -101 + ((i * 37) % 5);
+    for (const c of carriers) {
+      const off = Math.abs(khz - c.khz);
+      if (off <= 300) dbm = Math.max(dbm, c.dbm - off / 20);
+    }
+    return Math.max(0, Math.min(255, Math.round((dbm + 107) * 4)));
+  });
+}
 
 export class FakeDr extends FakeLecnet {
   constructor(state = defaultState()) {
@@ -235,6 +260,10 @@ export class FakeDr extends FakeLecnet {
      * page as built and returns the hex to send, or null to answer ERROR.
      */
     this.pageFilter = null;
+    /** Where each module's next scan page starts in its buffer. */
+    this.scanCursor = new Array(dr.CHANNELS).fill(0);
+    /** Tests set this to make the next transfer fail. */
+    this.transferFails = false;
   }
 
   /** Move the meters a little, like a live unit. */
@@ -254,6 +283,7 @@ export class FakeDr extends FakeLecnet {
     let m;
     if ((m = PAGE_RE.exec(line))) {
       const poll = m[1].toLowerCase();
+      if (poll === 'pollscan') return this.scanPage(Number(m[2]));
       if (!PAGES.has(poll)) return 'ERROR';
       const built = buildPage(poll, this.state);
       const hex = this.pageFilter ? this.pageFilter(poll, built) : built;
@@ -261,7 +291,51 @@ export class FakeDr extends FakeLecnet {
     }
     if ((m = QUERY_RE.exec(line))) return this.query(m[1].toLowerCase(), m[2]);
     if ((m = SET_RE.exec(line))) return this.set(m[1].toLowerCase(), m[2], m[3]) ? 'OK' : 'ERROR';
+    if ((m = /^([a-z]+)\((\d)\)$/i.exec(line))) return this.action(m[1].toLowerCase(), Number(m[2])) ? 'OK' : 'ERROR';
     return 'ERROR';
+  }
+
+  /** `pollscan(n)`: the fast block, a big-endian start index, then the next chunk of the module's buffer. */
+  scanPage(ch) {
+    const c = this.state.channels[ch - 1];
+    if (!c || !c.present) return 'ERROR';
+    const w = new HexWriter();
+    writeFast(w, this.state);
+    if (!c.fast.scanning || !c.powered) return `OK $${w.toHex()}`;
+    const levels = moduleSpectrum(this.state, ch);
+    const start = this.scanCursor[ch - 1];
+    w.u8(start >> 8);
+    w.u8(start & 0xff);
+    for (let k = 0; k < SCAN_CHUNK; k++) w.u8(levels[(start + k) % levels.length]);
+    this.scanCursor[ch - 1] = (start + SCAN_CHUNK) % levels.length;
+    return `OK $${w.toHex()}`;
+  }
+
+  /**
+   * Transfers with a slot's transmitter. Sending needs a transmitter on the
+   * key cable and the module powered; getting settings needs the link.
+   */
+  action(name, n) {
+    const s = this.state;
+    const ch = s.channels[n - 1];
+    if (!ch || !ch.present || !ch.powered) return false;
+    const fails = this.transferFails;
+    this.transferFails = false;
+    switch (name) {
+      case 'txsendset':
+        if (!s.mf.transmitterDocked || fails) return false;
+        ch.tx[0] = { ...ch.tx[1], cookie: ch.tx[0].cookie, model: ch.tx[0].model, version: ch.tx[0].version };
+        return true;
+      case 'txsendfreq':
+      case 'txsendkey':
+        return !!s.mf.transmitterDocked && !fails;
+      case 'txsynch':
+        if (!ch.fast.link || fails) return false;
+        ch.tx[1] = { ...ch.tx[0] };
+        return true;
+      default:
+        return false;
+    }
   }
 
   query(name) {
@@ -311,14 +385,89 @@ export class FakeDr extends FakeLecnet {
         values.forEach((v, i) => v !== -1 && fn(s.channels[i], v));
         return true;
       };
+      const flag = (fn) => apply(1, (c, v) => fn(c, v === 1));
+      const staged = (fn) => (c, v) => fn(c.tx[1], v);
       switch (name) {
         case 'rxmonattn':
           return apply(dr.FRAME_ATTN_MAX, (c, v) => (c.monitorAttn = v));
         case 'rxattb':
           return apply(dr.MODULE_ATTN_MAX, (c, v) => (c.rx.attnB = v));
+        case 'rxscan':
+          return flag((c, on) => {
+            c.fast.scanning = on && c.present && c.powered;
+          });
+        case 'txgain':
+          return apply(dr.TX_GAIN.max, staged((t, v) => (t.gain = v)));
+        case 'txphase':
+          return flag((c, on) => (c.tx[1].phaseInverted = on));
+        case 'txbl':
+          return apply(dr.TX_BACKLIGHT.length - 1, staged((t, v) => (t.backlight = v)));
+        case 'txautoon':
+          return flag((c, on) => (c.tx[1].autoOn = on));
+        case 'txlock':
+          return flag((c, on) => (c.tx[1].panelLock = on));
+        case 'txbutton':
+          return apply(dr.TX_BUTTON_TYPES.length - 1, staged((t, v) => (t.buttonType = v)));
+        case 'txrolloff':
+          return apply(dr.TX_ROLLOFF_HZ.length - 1, staged((t, v) => (t.rolloff = v)));
+        case 'txbatt':
+          return apply(dr.TX_BATTERY_TYPES.length - 1, staged((t, v) => (t.batteryType = v)));
+        case 'txbalert':
+          return apply(dr.TX_BATTERY_ALARM_OFF, staged((t, v) => (t.batteryAlarmMin = v === dr.TX_BATTERY_ALARM_OFF ? null : v + 1)));
         default:
           return false;
       }
+    }
+
+    // frame settings
+    const m = s.mf;
+    const frameValue = () => (index == null ? int(raw) : NaN);
+    switch (name) {
+      case 'lockstate':
+      case 'locklevel':
+      case 'localmclk':
+      case 'mclkterm': {
+        const b = index == null ? bool(raw) : null;
+        if (b == null) return false;
+        if (name === 'lockstate') m.panelLock = b;
+        else if (name === 'locklevel') m.lockLevel = b ? 1 : 0;
+        else if (name === 'localmclk') m.localClock = b;
+        else m.clockTermination = b;
+        return true;
+      }
+      case 'lcdbl': {
+        const n = frameValue();
+        if (!(n >= 1 && n <= 4)) return false;
+        m.backlight = n;
+        return true;
+      }
+      case 'phantpwr': {
+        const n = frameValue();
+        if (!(n >= 0 && n <= 3)) return false;
+        m.antennaPower = n;
+        return true;
+      }
+      case 'samplerate': {
+        const n = frameValue();
+        if (!dr.SAMPLE_RATES.includes(n)) return false;
+        m.sampleRate = n;
+        return true;
+      }
+      case 'baud': {
+        const n = frameValue();
+        if (!dr.BAUD_RATES.includes(n)) return false;
+        m.baud = n;
+        return true;
+      }
+      case 'rxaudtype': {
+        const pair = int(index);
+        const b = bool(raw);
+        if (!(pair >= 1 && pair <= dr.OUTPUT_PAIRS) || b == null) return false;
+        m.outputTypes[pair - 1] = b ? 1 : 0;
+        return true;
+      }
+      default:
+        break;
     }
 
     const ch = s.channels[int(index) - 1];
@@ -360,6 +509,28 @@ export class FakeDr extends FakeLecnet {
         ch.rx.attnA = n;
         return true;
       }
+      case 'rxmonmute':
+      case 'rxphase': {
+        const b = bool(v);
+        if (b == null) return false;
+        if (name === 'rxmonmute') ch.rx.monitorMute = b;
+        else ch.rx.phaseInverted = b;
+        return true;
+      }
+      case 'rxsmartnr': {
+        const n = int(v);
+        if (!(n >= 0 && n < dr.SMART_NR.length)) return false;
+        ch.rx.smartNr = n;
+        return true;
+      }
+      case 'rxscaninit':
+        if (int(v) !== 1) return false;
+        this.scanCursor[int(index) - 1] = 0;
+        return true;
+      case 'txname':
+        if (!/^".*"$/.test(raw.trim()) || v.length > dr.NAME_BYTES) return false;
+        ch.tx[1].name = v;
+        return true;
       default:
         return false;
     }
