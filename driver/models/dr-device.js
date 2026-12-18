@@ -122,12 +122,27 @@ export class DrDevice extends LecnetDevice {
   async rxOf(ch) {
     this.checkChannel(ch, dr.CHANNELS);
     if (!this.state.rx?.[ch - 1]) await this.poll(dr.rxPollFor(ch));
-    return this.state.rx[ch - 1];
+    const rx = this.state.rx?.[ch - 1];
+    if (!rx) throw this.unread(dr.rxPollFor(ch));
+    return rx;
   }
 
   async mfNow() {
     if (!this.state.mf) await this.poll(dr.POLLS.mf);
+    if (!this.state.mf) throw this.unread(dr.POLLS.mf);
     return this.state.mf;
+  }
+
+  /** The error for a page the frame would not give: nothing is written on a guess. */
+  unread(poll) {
+    return new LecnetError(`the ${dr.MODEL} at ${this.host} did not answer ${poll}; nothing was changed`);
+  }
+
+  /** Read a page now; a frame that refuses it is an error, not a stale answer. */
+  async fresh(poll, key) {
+    const value = (await this.poll(poll))?.events?.[key];
+    if (!value) throw this.unread(poll);
+    return value;
   }
 
   /** Refuse a write to a slot with no module in it. */
@@ -194,16 +209,19 @@ export class DrDevice extends LecnetDevice {
   /**
    * Monitor level, dBFS (clamped to -43..0). The unit takes both monitor
    * attenuators only for all six slots at once; the other slots are sent the
-   * values they hold now. Resolves { rx, mf } as read back.
+   * values they hold now, read fresh. If any of those cannot be read, nothing
+   * is sent. Resolves { rx, mf } as read back.
    */
   async setMonitorLevel(ch, level) {
     await this.checkPresent(ch);
     const l = Math.max(dr.MONITOR_LEVEL.min, Math.min(dr.MONITOR_LEVEL.max, Math.round(level)));
     const { frame, module } = dr.levelToAttn(dr.MONITOR_LEVEL, l);
-    await this.poll(dr.POLLS.mf);
-    for (const p of dr.POLLS.rx) await this.poll(p);
-    const frames = [...this.state.mf.monitorAttn];
-    const modules = this.state.rx.map((r) => r?.attnB ?? 0);
+    const mf = await this.fresh(dr.POLLS.mf, 'mf');
+    let rx;
+    for (const p of dr.POLLS.rx) rx = await this.fresh(p, 'rx');
+    if (rx.some((r) => !r)) throw this.unread(dr.POLLS.rx.join(' / '));
+    const frames = [...mf.monitorAttn];
+    const modules = rx.map((r) => r.attnB);
     frames[ch - 1] = frame;
     modules[ch - 1] = module;
     await this.set(dr.ARRAY_COMMANDS.monitorFrameAttn, '*', frames);

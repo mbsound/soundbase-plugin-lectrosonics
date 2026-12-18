@@ -71,6 +71,14 @@ export const WIDE_BANDS = Object.freeze({
 
 /** An SRb block is 25.6 MHz wide. */
 export const NARROW_WIDTH_KHZ = 25_600;
+/** Named blocks that are not on the numbered 25.6 MHz raster: start and width, kHz. */
+export const SPECIAL_BLOCKS = Object.freeze({
+  470: { startKhz: 470_100, widthKhz: NARROW_WIDTH_KHZ },
+  606: { startKhz: 606_000, widthKhz: NARROW_WIDTH_KHZ },
+  941: { startKhz: 941_525, widthKhz: 18_325 },
+  944: { startKhz: 944_100, widthKhz: 7_825 },
+  961: { startKhz: 961_100, widthKhz: 53_800 },
+});
 /** Group channel indexes per 25.6 MHz block. */
 export const STEPS_PER_BLOCK = NARROW_WIDTH_KHZ / 25;
 
@@ -87,8 +95,7 @@ export function blockRange(block) {
   const b = String(block ?? '').trim();
   if (!b) return null;
   if (isWide(b)) return { startKhz: WIDE_BANDS[b].startKhz, widthKhz: WIDE_BANDS[b].widthKhz, wide: true };
-  if (b === '470') return { startKhz: 470_100, widthKhz: NARROW_WIDTH_KHZ, wide: false };
-  if (b === '606') return { startKhz: 606_000, widthKhz: NARROW_WIDTH_KHZ, wide: false };
+  if (Object.hasOwn(SPECIAL_BLOCKS, b)) return { ...SPECIAL_BLOCKS[b], wide: false };
   if (/^\d+$/.test(b)) {
     const n = Number(b);
     if (n >= 19 && n <= 35) return { startKhz: (n - 19) * NARROW_WIDTH_KHZ + 486_400, widthKhz: NARROW_WIDTH_KHZ, wide: false };
@@ -128,17 +135,47 @@ export function tuningStepKhz(block, groupTuning, txStepKhz) {
   return txStepKhz === 25 ? 25 : 100;
 }
 
-/** The tuning window for a channel's block and step: `{ minKhz, maxKhz, stepKhz }`, or null. */
-export function tuningWindow(block, stepKhz = 25) {
+/**
+ * The span an SRc channel may be tuned over, `{ startKhz, endKhz }` (end
+ * exclusive). It is the module's band, unless the transmitter is on another
+ * block: then the receiver stays inside that block, and for block 606 inside
+ * the part of it the band covers (B1 ends at 614.400 MHz, C1 starts there).
+ * An SRb module is tuned over its own block whatever the transmitter reports.
+ */
+export function tuningSpan(block, txBlock) {
   const r = blockRange(block);
   if (!r) return null;
-  const minKhz = Math.ceil(r.startKhz / stepKhz) * stepKhz;
-  const maxKhz = Math.floor((r.startKhz + r.widthKhz - 25) / stepKhz) * stepKhz;
+  const whole = { startKhz: r.startKhz, endKhz: r.startKhz + r.widthKhz };
+  const b = String(block).trim();
+  const t = String(txBlock ?? '').trim();
+  if (!r.wide || !t || t === b) return whole;
+  const tr = blockRange(t);
+  if (!tr) return whole;
+  const span = { startKhz: tr.startKhz, endKhz: tr.startKhz + tr.widthKhz };
+  if (t === '606') {
+    if (b === 'B1') span.endKhz = WIDE_BANDS.C1.startKhz;
+    else if (b === 'C1') span.startKhz = WIDE_BANDS.C1.startKhz;
+  }
+  // never outside what the band's step index can address
+  span.startKhz = Math.max(span.startKhz, whole.startKhz);
+  span.endKhz = Math.min(span.endKhz, whole.endKhz);
+  return span.endKhz > span.startKhz ? span : whole;
+}
+
+/**
+ * The tuning window for a channel's block and step: `{ minKhz, maxKhz, stepKhz }`,
+ * or null. `txBlock` is the block the channel's transmitter is on, when known.
+ */
+export function tuningWindow(block, stepKhz = 25, txBlock = undefined) {
+  const span = tuningSpan(block, txBlock);
+  if (!span) return null;
+  const minKhz = Math.ceil(span.startKhz / stepKhz) * stepKhz;
+  const maxKhz = Math.floor((span.endKhz - 25) / stepKhz) * stepKhz;
   return { minKhz, maxKhz, stepKhz };
 }
 
 /** Every band's limits together, for the frequency property's range. */
-export const TUNING_LIMITS = Object.freeze({ minKhz: 470_100, maxKhz: 844_800 + 76_800 - 25 });
+export const TUNING_LIMITS = Object.freeze({ minKhz: 470_100, maxKhz: 961_100 + 53_800 - 25 });
 
 /** Pilot blocks a frequency falls in (kHz): "470", the numbered block, and "606". */
 export function pilotBlocksFor(khz) {
@@ -166,7 +203,7 @@ export function pilotBlockFor(khz, current) {
  * (block 606) uses the transmitter's block; otherwise it follows the frequency.
  */
 export function requiredPilotBlock(rx, tx, khz) {
-  if (moduleType(rx.block) === MODULE_TYPES.SRB) return Number(rx.block === '470' ? 470 : rx.block);
+  if (moduleType(rx.block) === MODULE_TYPES.SRB) return Number(rx.block);
   if (tx?.block && tx.block !== rx.block && /^\d+$/.test(tx.block)) return Number(tx.block);
   return pilotBlockFor(khz, rx.pilotBlock);
 }

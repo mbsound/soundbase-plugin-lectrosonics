@@ -230,6 +230,11 @@ export class FakeDr extends FakeLecnet {
   constructor(state = defaultState()) {
     super();
     this.state = state;
+    /**
+     * Tests set this to stand in for a frame that misbehaves: it is given each
+     * page as built and returns the hex to send, or null to answer ERROR.
+     */
+    this.pageFilter = null;
   }
 
   /** Move the meters a little, like a live unit. */
@@ -249,7 +254,10 @@ export class FakeDr extends FakeLecnet {
     let m;
     if ((m = PAGE_RE.exec(line))) {
       const poll = m[1].toLowerCase();
-      return PAGES.has(poll) ? `OK $${buildPage(poll, this.state)}` : 'ERROR';
+      if (!PAGES.has(poll)) return 'ERROR';
+      const built = buildPage(poll, this.state);
+      const hex = this.pageFilter ? this.pageFilter(poll, built) : built;
+      return hex == null ? 'ERROR' : `OK $${hex}`;
     }
     if ((m = QUERY_RE.exec(line))) return this.query(m[1].toLowerCase(), m[2]);
     if ((m = SET_RE.exec(line))) return this.set(m[1].toLowerCase(), m[2], m[3]) ? 'OK' : 'ERROR';

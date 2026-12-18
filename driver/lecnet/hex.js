@@ -79,7 +79,7 @@ export class HexReader {
     const field = this.bytes.subarray(this.pos, this.pos + width);
     this.pos += width;
     const end = field.indexOf(0);
-    return field.subarray(0, end < 0 ? width : end).toString('latin1');
+    return field.subarray(0, end < 0 ? width : end).toString('utf8');
   }
 
   /** `count` dotted-quad bytes, e.g. an IPv4 address. */
@@ -151,7 +151,7 @@ export class HexWriter {
   /** Text, then 0x00, then 0xFF padding to `width` bytes. Text of exactly `width` has no terminator. */
   str(text, width) {
     const b = Buffer.alloc(width, 0xff);
-    const t = Buffer.from(String(text ?? ''), 'latin1').subarray(0, width);
+    const t = Buffer.from(String(text ?? ''), 'utf8').subarray(0, width);
     t.copy(b);
     if (t.length < width) b[t.length] = 0;
     return this.raw(b);

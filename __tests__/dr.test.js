@@ -423,3 +423,65 @@ test('bad values are a 400', () =>
     await bad('deviceName', 5);
     await bad('nonsense', 1, 1);
   }));
+
+// --- a frame that misbehaves -------------------------------------------------
+
+test('a page the frame will not give stops an all-slot write instead of sending guesses', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[3].rx.attnB = 7;
+    fake.pageFilter = (poll, hex) => (poll === 'pollrx2' ? null : hex);
+    await assert.rejects(d.setMonitorLevel(1, -5), /did not answer pollrx2; nothing was changed/);
+    fake.pageFilter = (poll, hex) => (poll === 'pollmf' ? null : hex);
+    await assert.rejects(d.setMonitorLevel(1, -5), /did not answer pollmf; nothing was changed/);
+    assert.ok(!fake.log.some((l) => /^rx(monattn|attb)\(/.test(l)), 'neither attenuator command was sent');
+    assert.equal(fake.state.channels[3].rx.attnB, 7);
+    fake.pageFilter = null;
+    await d.setMonitorLevel(1, -5);
+    assert.ok(fake.log.includes('rxattb(*)={0,0,0,7,0,0}'));
+  }));
+
+test('a frame that never gives its frame page still opens, reports, and refuses writes by name', () =>
+  withUnit(async (d, fake) => {
+    fake.pageFilter = (poll, hex) => (poll === 'pollmf' ? null : hex);
+    await d.open();
+    assert.equal(d.state.mf, undefined);
+    const { out, emit } = recorder();
+    profile.reportAll(d, emit);
+    assert.equal(out.get('channelName').channels[1], 'HOST');
+    const err = await d.setMute(1, true).then(() => null, (e) => e);
+    assert.equal(err?.name, 'LecnetError');
+    assert.match(err.message, /did not answer pollmf/);
+    assert.ok(!fake.log.some((l) => l.startsWith('rxmute')));
+  }));
+
+test('a short page is a poll error, and polling carries on', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const failed = new Promise((resolve) => d.once('pollError', resolve));
+    fake.pageFilter = (poll, hex) => (poll === 'pollmf' ? hex.slice(0, 2 * (dr.pageBytes('pollmf') - 20)) : hex);
+    assert.match((await failed).message, /pollmf page of 324 bytes; expected 344/);
+    fake.state.channels[0].rx.name = 'STILL HERE';
+    await new Promise((resolve) => d.on('rx', (rx) => rx[0]?.name === 'STILL HERE' && resolve()));
+    fake.pageFilter = null;
+    fake.state.channels[0].powered = false;
+    await new Promise((resolve) => d.on('mf', (mf) => mf.powered[0] === false && resolve()));
+  }));
+
+test('a linked transmitter with no battery reading shows no battery level or warning', () => {
+  const { out, emit } = recorder();
+  const page = dr.parsePage('pollrx1', hexOf(Buffer.concat([
+    fastSlot({ link: 1, volts: 0, pct: 0, warn: 1, h: 1, m: 5 }),
+    fastSlot({ link: 1, volts: 14, pct: 63, warn: 1 }),
+    fastSlot(), fastSlot(), fastSlot(), fastSlot(),
+  ])));
+  profile.subscribe({ on: (name, fn) => name === 'fast' && fn(page.fast), state: {} }, emit);
+  assert.deepEqual(out.get('battery').channels[1], {});
+  assert.equal(out.get(X('batteryVolts')).channels[1], '');
+  assert.equal(out.get(X('batteryWarning')).channels[1], '');
+  assert.equal(out.get(X('batteryTimer')).channels[1], '1:05', 'the timer is still shown');
+  assert.equal(out.get(X('link')).channels[1], true);
+  assert.deepEqual(out.get('battery').channels[2], { percent: 63, low: true });
+  assert.equal(out.get(X('batteryVolts')).channels[2], '1.4');
+  assert.equal(out.get(X('batteryWarning')).channels[2], 'Low');
+});

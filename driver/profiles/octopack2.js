@@ -288,8 +288,9 @@ export default {
         const ch = v.channel();
         const mhz = v.num();
         const rx = await d.fitted(ch);
-        const step = op.tuningStepKhz(rx.block, rx.groupTuning, d.state.tx?.[ch - 1]?.stepKhz);
-        const khz = snapKhz(mhz * 1000, op.tuningWindow(rx.block, step));
+        const tx = d.state.tx?.[ch - 1];
+        const step = op.tuningStepKhz(rx.block, rx.groupTuning, tx?.stepKhz);
+        const khz = snapKhz(mhz * 1000, op.tuningWindow(rx.block, step, tx?.block));
         return report(await d.setFrequency(ch, khz));
       }
       case 'powered': {

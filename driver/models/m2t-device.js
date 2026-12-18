@@ -23,9 +23,9 @@ export const M2T_DIALECT = Object.freeze({
     const id = device.identity?.model ?? 'M2T';
     const firmware = device.identity?.firmware ?? '';
     const f = m2t.featuresOf(id, firmware);
-    const min = m2t.pageBytes({ masterVolume: f.masterVolume, flagsE: false });
+    const min = m2t.pageBytes({ masterVolume: f.masterVolume, flagsE: false, x: f.x });
     if (hex.length / 2 < min) {
-      throw new LecnetError(`${device.host} sent a ${poll} page of ${hex.length / 2} bytes; expected ${min + 1}`);
+      throw new LecnetError(`${device.host} sent a ${poll} page of ${hex.length / 2} bytes; expected at least ${min}`);
     }
     const page = m2t.parsePage(poll, hex, { id, firmware });
     return { events: { channels: page.channels, beltpacks: page.beltpacks, frame: page.frame } };

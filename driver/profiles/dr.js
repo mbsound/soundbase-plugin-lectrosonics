@@ -35,6 +35,8 @@ const ALL_BLOCKS = (() => {
 const present = (mf, i) => mf?.present?.[i] ?? true;
 const powered = (mf, i) => present(mf, i) && (mf?.powered?.[i] ?? true);
 const live = (fast, mf, i) => powered(mf, i) && !!fast[i]?.link;
+/** A linked transmitter that sends no battery reading reports 0 V: there is no level or warning to show. */
+const metered = (fast, mf, i) => live(fast, mf, i) && fast[i].batteryVolts > 0;
 
 function batteryWarning(f) {
   if (f.battCritical) return 'Critical';
@@ -71,15 +73,15 @@ export function reportFast(emit, fast, mf, rx) {
   });
   emit('battery', {
     timestamp: now,
-    channels: Object.fromEntries(fast.map((f, i) => [i + 1, live(fast, mf, i) ? { percent: f.batteryPercent, low: f.battLow || f.battCritical } : {}])),
+    channels: Object.fromEntries(fast.map((f, i) => [i + 1, metered(fast, mf, i) ? { percent: f.batteryPercent, low: f.battLow || f.battCritical } : {}])),
   });
   emit(X('link'), perChannel(fast, (f, i) => live(fast, mf, i)));
   emit(X('antenna'), perChannel(fast, (f, i) => (live(fast, mf, i) ? ({ 1: 'A', 2: 'B' }[f.diversity] ?? '') : '')));
   emit(X('txMute'), perChannel(fast, (f, i) => live(fast, mf, i) && f.txMute));
   emit(X('keysMatch'), perChannel(fast, (f, i) => live(fast, mf, i) && f.keyValid));
-  emit(X('batteryVolts'), perChannel(fast, (f, i) => (live(fast, mf, i) ? f.batteryVolts.toFixed(1) : '')));
+  emit(X('batteryVolts'), perChannel(fast, (f, i) => (metered(fast, mf, i) ? f.batteryVolts.toFixed(1) : '')));
   emit(X('batteryTimer'), perChannel(fast, (f, i) => (live(fast, mf, i) ? hhmm(f.batteryTimerMin) : '')));
-  emit(X('batteryWarning'), perChannel(fast, (f, i) => (live(fast, mf, i) ? batteryWarning(f) : '')));
+  emit(X('batteryWarning'), perChannel(fast, (f, i) => (metered(fast, mf, i) ? batteryWarning(f) : '')));
   emit(X('scanning'), perChannel(fast, (f) => f.scanning));
 }
 

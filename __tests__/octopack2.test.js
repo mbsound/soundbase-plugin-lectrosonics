@@ -207,6 +207,26 @@ test('bands, step indexes and pilot blocks', () => {
   assert.equal(op.tuningStepKhz('19', 0, 25), 100);
   assert.equal(op.tuningStepKhz('A1', 0, 25), 25);
   assert.deepEqual(op.tuningWindow('A1', 100), { minKhz: 470_100, maxKhz: 537_500, stepKhz: 100 });
+  // blocks off the numbered raster have their own start and width
+  assert.deepEqual(op.blockRange('941'), { startKhz: 941_525, widthKhz: 18_325, wide: false });
+  assert.deepEqual(op.blockRange('944'), { startKhz: 944_100, widthKhz: 7_825, wide: false });
+  assert.deepEqual(op.blockRange('961'), { startKhz: 961_100, widthKhz: 53_800, wide: false });
+  assert.deepEqual(op.blockRange('606'), { startKhz: 606_000, widthKhz: 25_600, wide: false });
+  assert.equal(op.moduleType('941'), 'SRb');
+  assert.equal(op.indexToKhz(4, '941'), 941_625);
+  assert.equal(op.khzToIndex(959_825, '941'), 732);
+  assert.equal(op.khzToIndex(959_850, '941'), null);
+  assert.equal(op.requiredPilotBlock({ block: '941', pilotBlock: 0 }, { block: '941' }, 950_000), 941);
+  assert.equal(op.requiredPilotBlock({ block: '470', pilotBlock: 0 }, { block: '470' }, 480_000), 470);
+  assert.deepEqual(op.tuningWindow('941', 25), { minKhz: 941_525, maxKhz: 959_825, stepKhz: 25 });
+  assert.deepEqual(op.tuningWindow('941', 100), { minKhz: 941_600, maxKhz: 959_800, stepKhz: 100 });
+  // an SRc whose transmitter is on block 606 stays in the part of 606 its band covers
+  assert.deepEqual(op.tuningWindow('B1', 100, '606'), { minKhz: 606_000, maxKhz: 614_300, stepKhz: 100 });
+  assert.deepEqual(op.tuningWindow('C1', 25, '606'), { minKhz: 614_400, maxKhz: 631_575, stepKhz: 25 });
+  assert.deepEqual(op.tuningWindow('B2', 25, '606'), { minKhz: 606_000, maxKhz: 631_575, stepKhz: 25 });
+  assert.deepEqual(op.tuningWindow('B1', 25, 'B1'), { minKhz: 537_600, maxKhz: 614_375, stepKhz: 25 });
+  assert.deepEqual(op.tuningWindow('B1', 25, ''), { minKhz: 537_600, maxKhz: 614_375, stepKhz: 25 });
+  assert.deepEqual(op.tuningWindow('19', 25, '606'), { minKhz: 486_400, maxKhz: 511_975, stepKhz: 25 }, 'an SRb keeps its own block');
   assert.equal(op.compatCodeFor('Talkback', '19', 5), 8);
   assert.equal(op.compatCodeFor('Talkback', '19', 6), null, 'talkback is the first sub-channel only');
   assert.equal(op.compatCodeFor('European Hybrid', '19', 5), null);
@@ -305,6 +325,20 @@ test('module power is written per module and both channels follow', () =>
     assert.equal(d.state.fast[3].powered, true);
   }));
 
+test('a fitted module whose band is not reported can still be powered, but not tuned', () => {
+  const s = defaultState();
+  s.modules[2].block = '';
+  s.modules[2].powered = false;
+  return withUnit(async (d, fake) => {
+    await d.open();
+    await assert.rejects(d.setFrequency(5, 490_000), /no receiver module/);
+    await d.setPowered(5, true);
+    assert.ok(fake.log.includes('rxpwr(3)=1'));
+    assert.equal(d.state.fast[4].powered, true);
+    await assert.rejects(d.setPowered(7, true), /no receiver module/);
+  }, s);
+});
+
 test('a refused write is an error, and the unit keeps its value', () =>
   withUnit(async (d, fake) => {
     await d.open();
@@ -351,6 +385,24 @@ test("a module's user-group change is fetched with pollug(m)", () =>
     fake.state.modules[1].groupCounter += 1;
     await new Promise((resolve) => d.on('ug', (ug) => ug[1].V[0] === 64 && resolve()));
     assert.ok(fake.log.lastIndexOf('pollug(2)? $') > fake.log.lastIndexOf('pollug(4)? $'));
+  }));
+
+test('a refused pollug is given up on, and the other pages keep coming', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const answer = fake.answer.bind(fake);
+    fake.answer = (line) => (/^pollug\(2\)/i.test(line) ? 'ERROR' : answer(line));
+    const from = fake.log.length;
+    fake.state.modules[1].groupCounter += 1;
+    fake.state.channels[0].rx.name = 'STILL POLLED';
+    await new Promise((resolve) => d.on('rx', (rx) => rx[0].name === 'STILL POLLED' && fake.log.slice(from).includes('pollug(2)? $') && resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(fake.log.slice(from).filter((l) => l === 'pollug(2)? $').length, 3);
+    // a later change is asked for again
+    fake.answer = answer;
+    fake.state.modules[1].groups.U = [7];
+    fake.state.modules[1].groupCounter += 1;
+    await new Promise((resolve) => d.on('ug', (ug) => ug[1].U[0] === 7 && resolve()));
   }));
 
 // --- the profile through a stub emit -----------------------------------------
@@ -431,6 +483,22 @@ test('the frequency snaps to the channel step and its band', () =>
     await profile.apply(d, { propertyId: 'frequency', channelIndex: 5, value: 600 }, emit);
     assert.equal(state.frequency.channels[5], 511.9);
   }));
+
+test('with the transmitter on block 606 the frequency stays inside it, on pilot block 606', () => {
+  const s = defaultState();
+  s.channels[2].tx.block = '606';
+  return withUnit(async (d, fake) => {
+    await d.open();
+    const { state, emit } = recorder();
+    // channel 3 is an SRc on B1 with a 25 kHz transmitter: 606.000-614.375 MHz
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 3, value: 560 }, emit);
+    assert.equal(state.frequency.channels[3], 606);
+    assert.equal(fake.state.channels[2].rx.chanIndex, (606_000 - 537_600) / 25);
+    assert.equal(fake.state.channels[2].rx.pilotBlock, 606);
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 3, value: 620 }, emit);
+    assert.equal(state.frequency.channels[3], 614.375);
+  }, s);
+});
 
 test('bad values are a 400', () =>
   withUnit(async (d) => {

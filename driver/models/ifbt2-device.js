@@ -37,8 +37,12 @@ export const IFBT2_DIALECT = Object.freeze({
     device.band = ifbt2.normalizeBand(await device.client.query('band').catch(() => ''));
   },
 
+  // A changed group list is fetched between two `poll` pages, never twice in
+  // a row: a unit that will not give the groups still has its meters read.
   rotation(device) {
-    return device.groupsChanged ? 'pollug' : 'poll';
+    const ug = device.groupsChanged && !device.askedGroups;
+    device.askedGroups = ug;
+    return ug ? 'pollug' : 'poll';
   },
 });
 
@@ -48,6 +52,7 @@ export class Ifbt2Device extends LecnetDevice {
     this.band = 'A1';
     this.groupCounter = null;
     this.groupsChanged = false;
+    this.askedGroups = false;
   }
 
   get channelCount() {
@@ -84,6 +89,7 @@ export class Ifbt2Device extends LecnetDevice {
     const name = ifbt2.ARRAY_COMMANDS[key];
     if (!name) throw new LecnetError(`unknown setting ${key}`);
     if (!this.state.main) await this.poll('poll');
+    if (!this.state.main) throw new LecnetError(`${this.host} has not given its settings yet, so ${name} cannot be sent for both channels`);
     const current = this.state.main.channels.map((c) => Math.trunc(Number(c[key])));
     current[ch - 1] = Math.trunc(Number(value));
     const events = await this.set(name, '*', current, 'poll');

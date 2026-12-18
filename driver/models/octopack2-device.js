@@ -15,6 +15,9 @@ import * as op from './octopack2.js';
 /** The poll rotation. Every page refreshes the meters; pollrx comes round most often. */
 const ROTATION = Object.freeze(['pollrx', 'polltx', 'pollrx', 'pollfd']);
 
+/** How many times in a row a module's pollug is asked for before it is left alone. */
+const UG_TRIES = 3;
+
 const emptyGroups = () => Array.from({ length: op.MODULES }, () => ({ U: [], V: [] }));
 
 export const OCTOPACK2_DIALECT = Object.freeze({
@@ -38,6 +41,7 @@ export const OCTOPACK2_DIALECT = Object.freeze({
         const groups = (device.state.ug ?? emptyGroups()).map((g) => ({ ...g }));
         if (m >= 1 && m <= op.MODULES) groups[m - 1] = { U: page.body.U, V: page.body.V };
         device.groupsChanged.delete(m);
+        device.groupTries.delete(m);
         events.ug = groups;
       } else {
         events[base.slice(4)] = page.body;
@@ -57,9 +61,19 @@ export const OCTOPACK2_DIALECT = Object.freeze({
     device.emit('aux', aux);
   },
 
+  // A changed module's groups are read ahead of the rotation, but a module
+  // whose pollug is refused or unreadable is given up on after a few tries
+  // (until its counter moves again) so the other pages keep coming.
   rotation(device, step) {
     if (device.groupsChanged.size) {
       const m = Math.min(...device.groupsChanged);
+      const tries = (device.groupTries.get(m) ?? 0) + 1;
+      if (tries >= UG_TRIES) {
+        device.groupsChanged.delete(m);
+        device.groupTries.delete(m);
+      } else {
+        device.groupTries.set(m, tries);
+      }
       return op.ugPoll(m);
     }
     return ROTATION[step % ROTATION.length];
@@ -81,6 +95,7 @@ export class OctoPack2Device extends LecnetDevice {
     super({ ...options, dialect: OCTOPACK2_DIALECT });
     this.groupCounters = null;
     this.groupsChanged = new Set();
+    this.groupTries = new Map();
   }
 
   get channelCount() {
@@ -88,12 +103,25 @@ export class OctoPack2Device extends LecnetDevice {
   }
 
   /** The channel's receiver settings, refusing a slot with no module in it. */
-  async fitted(ch) {
+  async occupied(ch) {
     this.checkChannel(ch, op.CHANNELS);
     if (!this.state.rx || !this.state.fast) await this.poll('pollrx');
-    const rx = this.state.rx[ch - 1];
-    if (!this.state.fast[ch - 1].present || !op.blockRange(rx.block)) {
+    if (!this.state.rx || !this.state.fast) throw new LecnetError(`the ${op.MODEL} has not reported its receivers; channel ${ch} cannot be set`);
+    if (!this.state.fast[ch - 1].present) {
       throw new LecnetError(`slot ${op.moduleOf(ch)} of the ${op.MODEL} has no receiver module; channel ${ch} cannot be set`);
+    }
+    return this.state.rx[ch - 1];
+  }
+
+  /** As `occupied`, and the module's band must be one this driver can tune. */
+  async fitted(ch) {
+    const rx = await this.occupied(ch);
+    if (!op.blockRange(rx.block)) {
+      throw new LecnetError(
+        rx.block
+          ? `slot ${op.moduleOf(ch)} of the ${op.MODEL} reports band "${rx.block}", which is not known; channel ${ch} cannot be set`
+          : `slot ${op.moduleOf(ch)} of the ${op.MODEL} has no receiver module; channel ${ch} cannot be set`,
+      );
     }
     return rx;
   }
@@ -136,7 +164,7 @@ export class OctoPack2Device extends LecnetDevice {
 
   /** Power a channel's module on or off; both its channels follow. Resolves the read-back pollrx body. */
   async setPowered(ch, on) {
-    await this.fitted(ch);
+    await this.occupied(ch);
     const events = await this.set(op.MODULE_COMMANDS.powered, op.moduleOf(ch), on ? 1 : 0, 'pollrx');
     return events?.rx;
   }

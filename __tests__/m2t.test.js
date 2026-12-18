@@ -33,10 +33,12 @@ function handPage({ flagsE = true, masterVolume = true } = {}) {
   p[139] = 0b1100_0010; // B2 mute, frame panel lock, DHCP
   p[140] = 0b0101_0110; // A2 and B1 phase, ch A locked, beltpack has key
   p[141] = 1; // key policy Standard
-  p.writeInt8(20, 142); // A1 -20 dBFS
-  p.writeInt8(-10, 143); // A2 -50 dBFS
+  // meters: half-dB steps, 40 at full scale
+  p.writeInt8(20, 142); // A1 -10 dBFS
+  p.writeInt8(-11, 143); // A2 -25.5 dBFS
   p.writeInt8(40, 144); // B1 0 dBFS
-  p.writeInt8(0, 145); // B2 -40 dBFS
+  p.writeInt8(-80, 145); // B2 -60 dBFS, the bottom of the meter
+  p.writeInt8(28, 146); // A1 peak hold -6 dBFS
   p[150] = 1;
   p[153] = 1;
   p.writeInt8(-5, 154);
@@ -90,10 +92,12 @@ test('poll2: the full layout at fixed offsets', () => {
   assert.equal(A.powerIndex, 2);
   assert.equal(A.compat, 1);
   assert.equal(B.compat, 2);
-  assert.deepEqual(A.inputs[0], { name: 'A1', mute: true, type: 1, clip: true, phaseInverted: false, meterDb: -20, peakHoldDb: -40, level: 1, trim: -5 });
-  assert.equal(A.inputs[1].meterDb, -50);
+  assert.deepEqual(A.inputs[0], { name: 'A1', mute: true, type: 1, clip: true, phaseInverted: false, meterDb: -10, peakHoldDb: -6, level: 1, trim: -5 });
+  assert.equal(A.inputs[1].meterDb, -25.5);
   assert.equal(A.inputs[1].phaseInverted, true);
   assert.equal(B.inputs[0].meterDb, 0);
+  assert.equal(B.inputs[1].meterDb, m2t.METER_FLOOR_DB);
+  assert.equal(m2t.METER_FLOOR_DB, -60);
   assert.equal(B.inputs[0].phaseInverted, true);
   assert.equal(B.inputs[1].mute, true);
   assert.equal(B.inputs[1].level, 1);
@@ -164,6 +168,21 @@ test('M2T-X: key policy always read; flags D, master volume and upper beltpack b
   assert.equal(frame.ip, '192.0.2.77');
 });
 
+test('M2T-X before 2.0.01: two spare bytes where a current unit has three', () => {
+  // 180 and 181 are spare; the LCD timeout starts at 182
+  const page = Buffer.concat([handPage({ flagsE: false, masterVolume: false }).subarray(0, 181), Buffer.from([0]), handPage({ flagsE: false, masterVolume: false }).subarray(181)]);
+  assert.equal(page.length, 246);
+  assert.equal(m2t.pageBytes({ masterVolume: false, flagsE: false, x: true }), 246);
+  const { beltpacks, frame } = m2t.parsePage('poll', hexOf(page), { id: 'M2T-X', firmware: '1.9.00' });
+  assert.equal(beltpacks[0].mixMode, 4);
+  assert.equal(beltpacks[1].mixMode, 5);
+  assert.equal(beltpacks[0].name, 'PACK A');
+  assert.equal(beltpacks[0].masterVolume, null);
+  assert.equal(frame.keyPolicy, 1, 'key policy read whatever the firmware');
+  assert.equal(frame.ip, '192.0.2.77');
+  assert.throws(() => m2t.parsePage('poll', hexOf(page.subarray(0, 245)), { id: 'M2T-X', firmware: '1.9.00' }), /too short/);
+});
+
 test('a page shorter than its layout is refused', () => {
   assert.throws(() => m2t.parsePage('poll', hexOf(handPage().subarray(0, 240))), /too short/);
 });
@@ -174,6 +193,22 @@ test('every simulated page has the length the layout says', () => {
   assert.equal(buildPage('poll', s).length / 2, m2t.pageBytes({ flagsE: false }));
   s.version = '1.5.00';
   assert.equal(buildPage('poll', s).length / 2, m2t.pageBytes({ masterVolume: false, flagsE: false }));
+  s.id = 'M2T-X';
+  assert.equal(buildPage('poll', s).length / 2, m2t.pageBytes({ masterVolume: false, flagsE: false, x: true }));
+  s.version = '4.1.02';
+  assert.equal(buildPage('poll2', s).length / 2, m2t.pageBytes({ x: true }));
+  assert.equal(m2t.pageBytes({ x: true }), m2t.pageBytes());
+});
+
+test('the simulated meter byte is half-dB steps with 40 at full scale', () => {
+  const s = defaultState();
+  s.channels[0].inputs[0].meterDb = -12.5;
+  s.channels[1].inputs[1].meterDb = 0;
+  const page = Buffer.from(buildPage('poll2', s), 'hex');
+  assert.equal(page.readInt8(142), 15);
+  assert.equal(page.readInt8(143), 0, '-20 dBFS');
+  assert.equal(page.readInt8(145), 40);
+  assert.equal(m2t.parsePage('poll2', buildPage('poll2', s)).channels[0].inputs[0].meterDb, -12.5);
 });
 
 test('variants: tuning limits, power tables, blocks', () => {
@@ -406,8 +441,23 @@ test('reportAll gives the whole card', () =>
     assert.deepEqual(seen.get('frequency').channels, { 1: 518.5, 2: 530.25 });
     const m = seen.get('meters').channels[1];
     assert.equal(m.af, -20);
+    assert.equal(m.afR, -20);
     assert.equal(m.txOn, true);
     assert.equal(seen.get(X('beltpackLimiter')).channels[1], '-9 dBFS');
+  }));
+
+test('a muted input reports the bottom of the meter', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.state.channels[0].inputs[1].mute = true;
+    fake.state.channels[1].inputs[0].meterDb = -6;
+    await d.poll('poll2');
+    const { emit, seen } = stubEmit();
+    profile.reportAll(d, emit);
+    const m = seen.get('meters').channels;
+    assert.equal(m[1].af, -20);
+    assert.equal(m[1].afR, -60);
+    assert.equal(m[2].af, -6);
   }));
 
 test('bad values are a 400', () =>

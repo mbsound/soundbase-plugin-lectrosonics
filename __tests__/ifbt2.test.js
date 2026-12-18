@@ -7,7 +7,7 @@ import { HttpError } from '@soundbase/plugin-shell';
 import * as ifbt2 from '../driver/models/ifbt2.js';
 import { Ifbt2Device } from '../driver/models/ifbt2-device.js';
 import { FakeIfbt2, defaultState, buildPage } from '../driver/fake/fake-ifbt2.js';
-import profile from '../driver/profiles/ifbt2.js';
+import profile, { reportMain } from '../driver/profiles/ifbt2.js';
 
 const hexOf = (buf) => buf.toString('hex').toUpperCase();
 const text = (buf, s, off, width) => {
@@ -84,8 +84,8 @@ test('poll: 275 bytes at fixed offsets', () => {
   assert.equal(c1.compat, 1);
   assert.equal(c2.compat, 3);
   assert.equal(ifbt2.compatLabel(c2.compat), 'EU Digital Hybrid');
-  assert.equal(c1.audioDb, -15);
-  assert.equal(c2.audioDb, -60);
+  assert.equal(c1.audioDb, -30, 'the meter byte is whole dB');
+  assert.equal(c2.audioDb, -60, 'floored at the bottom of the meter');
   assert.deepEqual([c1.groupTuning, c2.groupTuning], [0, 2]);
   assert.equal(frame.groupCounter, -3);
   assert.deepEqual([c1.trimDb, c1.inputType, c2.trimDb, c2.inputType], [-12, 2, 24, 6]);
@@ -122,6 +122,18 @@ test('poll: compat raw 1 is IFB; a tone frequency of 0 means no test tone', () =
   b.writeUInt16BE(0, 244);
   page = ifbt2.parsePage('poll', hexOf(b));
   assert.equal(page.frame.tone.supported, false);
+});
+
+test('poll: the audio meter byte is dB below full scale, one per step', () => {
+  const b = Buffer.alloc(275, 0);
+  b.writeInt8(-1, 142);
+  b.writeInt8(-59, 144);
+  let page = ifbt2.parsePage('poll', hexOf(b));
+  assert.deepEqual(page.channels.map((c) => c.audioDb), [-1, -59]);
+  b.writeInt8(0, 142);
+  b.writeInt8(-61, 144);
+  page = ifbt2.parsePage('poll', hexOf(b));
+  assert.deepEqual(page.channels.map((c) => c.audioDb), [0, -60]);
 });
 
 test('a short poll page throws', () => {
@@ -274,6 +286,31 @@ test('polling keeps the picture current, fetches changed groups, and announces a
     assert.match((await lost).message, /closed the connection/);
   }));
 
+test('a unit that refuses its groups page is still polled for the main page', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    fake.refusedPages.add('pollug');
+    fake.state.frame.groupCounter += 1;
+    await new Promise((resolve) => d.on('main', () => d.groupsChanged && resolve()));
+    fake.state.channels[0].name = 'STILL READ';
+    await new Promise((resolve) => d.on('main', (p) => p.channels[0].name === 'STILL READ' && resolve()));
+    assert.equal(d.groupsChanged, true);
+    fake.refusedPages.clear();
+    fake.state.groups[2].frequencies = [530_000];
+    await new Promise((resolve) => d.on('ug', (ug) => ug[2].frequencies[0] === 530_000 && resolve()));
+    assert.equal(d.groupsChanged, false);
+  }));
+
+test('group tuning without a page to take the other channel from is an error, not a crash', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const before = fake.log.filter((l) => l.startsWith('txgrptun')).length;
+    d.state = {};
+    fake.refusedPages.add('poll');
+    await assert.rejects(d.setArray(1, 'groupTuning', 2), (err) => err.name === 'LecnetError');
+    assert.equal(fake.log.filter((l) => l.startsWith('txgrptun')).length, before);
+  }));
+
 // --- the profile ------------------------------------------------------------
 
 function stubEmit() {
@@ -359,4 +396,51 @@ test('power options follow the variant', async () => {
     const power = profile.properties(d).find((p) => p.id === 'rfPower');
     assert.deepEqual(power.value.options, ['10 mW', '25 mW', '50 mW', '100 mW']);
   }, s);
+});
+
+test('the meter follows the audio whether or not RF is on, and sits at the floor when muted', () => {
+  const page = ifbt2.parsePage('poll', buildPage('poll', defaultState()));
+  const [c1, c2] = page.channels;
+  Object.assign(c1, { rfOn: false, mute: false, audioDb: -12, clip: true });
+  Object.assign(c2, { rfOn: true, mute: true, audioDb: -7, clip: true });
+  const { state, emit } = stubEmit();
+  reportMain(emit, page);
+  const m = state.get('meters').channels;
+  assert.deepEqual([m[1].af, m[1].afPeak, m[1].txOn], [-12, true, false]);
+  assert.deepEqual([m[2].af, m[2].afPeak, m[2].txOn], [-60, false, true]);
+  assert.deepEqual(state.get(X('audioClip')).channels, { 1: true, 2: false });
+});
+
+test('the simulated unit sends its audio level in dB, RF on or off', () => {
+  const s = defaultState();
+  s.channels[0].rfOn = false;
+  s.channels[0].audioRaw = -20;
+  assert.equal(Buffer.from(buildPage('poll', s), 'hex').readInt8(142), -20);
+  assert.equal(ifbt2.parsePage('poll', buildPage('poll', s)).channels[0].audioDb, -20);
+});
+
+test('the frequency setting reaches as far as a receiver block that runs past the band', async () => {
+  const s = defaultState();
+  s.band = 'B1';
+  s.channels[0].rx = { ...s.channels[0].rx, type: 1, block: '606' };
+  s.channels[0].frequencyKhz = 608_000;
+  s.channels[1].rx = { ...s.channels[1].rx, type: 2, block: 'B1' };
+  s.channels[1].frequencyKhz = 541_600;
+  await withUnit(async (d, fake) => {
+    await d.open();
+    const f = profile.properties(d).find((p) => p.id === 'frequency');
+    assert.deepEqual([f.value.min, f.value.max], [537.6, 631.5]);
+    const { state, emit } = stubEmit();
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 1, value: 631.5 }, emit);
+    assert.equal(fake.state.channels[0].frequencyKhz, 631_500);
+    assert.equal(state.get('frequency').channels[1], 631.5);
+  }, s);
+});
+
+test('reporting before anything has been read emits no undefined value', () => {
+  const { state, emit } = stubEmit();
+  profile.reportAll({ state: {}, features: {} }, emit);
+  for (const [key, value] of state) assert.notEqual(value, undefined, key);
+  assert.equal(state.get(X('band')), '');
+  assert.ok(profile.properties({ state: {}, features: {} }).length > 0);
 });

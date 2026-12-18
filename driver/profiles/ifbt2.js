@@ -34,7 +34,7 @@ export function reportMain(emit, page) {
   emit('meters', {
     timestamp: Date.now(),
     channels: Object.fromEntries(
-      channels.map((c, i) => [i + 1, { af: c.rfOn ? c.audioDb : -60, afPeak: c.clip, txOn: c.rfOn, rfPowerOn: c.rfOn, pllLocked: c.pllLocked }]),
+      channels.map((c, i) => [i + 1, { af: c.mute ? ifbt2.AUDIO_FLOOR_DB : c.audioDb, afPeak: c.clip && !c.mute, txOn: c.rfOn, rfPowerOn: c.rfOn, pllLocked: c.pllLocked }]),
     ),
   });
   emit('frequency', perChannel(channels, (c) => c.frequencyKhz / 1000));
@@ -43,7 +43,7 @@ export function reportMain(emit, page) {
   emit(X('mode'), perChannel(channels, (c) => ifbt2.compatLabel(c.compat)));
   emit(X('rfEnabled'), perChannel(channels, (c) => c.rfOn));
   emit(X('rfPower'), perChannel(channels, (c) => ifbt2.powerLabel(c.power)));
-  emit(X('audioClip'), perChannel(channels, (c) => c.clip));
+  emit(X('audioClip'), perChannel(channels, (c) => c.clip && !c.mute));
   emit(X('inputTrim'), perChannel(channels, (c) => c.trimDb));
   emit(X('inputType'), perChannel(channels, (c) => ifbt2.INPUT_TYPES[c.inputType] ?? `Input ${c.inputType}`));
   emit(X('rolloff'), perChannel(channels, (c) => ifbt2.rolloffLabel(c.rolloff)));
@@ -105,6 +105,16 @@ const PRODUCT = {
   },
 };
 
+/**
+ * The widest range any channel of this unit can tune: its band, widened by
+ * each channel's receiver block (block 606 reaches past the end of band B1).
+ */
+function frequencyRange(d) {
+  const ranges = [ifbt2.tuning({ band: d.band })];
+  for (const c of d.state?.main?.channels ?? []) ranges.push(ifbt2.tuning({ rxBlock: c.rx.block, rxType: c.rx.type, band: d.band }));
+  return { minKhz: Math.min(...ranges.map((r) => r.minKhz)), maxKhz: Math.max(...ranges.map((r) => r.maxKhz)) };
+}
+
 function toneProp(id, label, value, key, d) {
   const extra = { group: 'tone' };
   if (d?.state?.main && !d.state.main.frame.tone.supported) extra.availability = { state: 'unsupported', reason: { code: 'noTestTone' } };
@@ -130,8 +140,8 @@ export default {
   },
 
   reportAll(d, emit) {
-    emit(X('band'), d.band);
-    if (d.state.main) reportMain(emit, d.state.main);
+    emit(X('band'), d.band ?? '');
+    if (d.state?.main) reportMain(emit, d.state.main);
   },
 
   propertyGroups: [
@@ -141,7 +151,7 @@ export default {
   ],
 
   properties(d) {
-    const band = d ? ifbt2.tuning({ band: d.band }) : ALL_BANDS;
+    const band = d ? frequencyRange(d) : ALL_BANDS;
     const power = (d?.powerLevels ?? ifbt2.powerLevels()).map((p) => p.label);
     return [
       devProp('deviceName', 'Unit description', { type: 'string', maxLength: ifbt2.DESC_BYTES }, 'deviceName'),

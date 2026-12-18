@@ -104,9 +104,11 @@ export class Venue2Device extends LecnetDevice {
 
   // --- helpers ------------------------------------------------------------------
 
+  /** Make sure the page a write depends on has been read; a unit that will not give it cannot be written. */
   async ensure(poll) {
     const key = poll.slice(4);
     if (!this.state[key] || !this.state.fast) await this.poll(poll);
+    if (!this.state[key] || !this.state.fast) throw new LecnetError(`the ${v2.MODEL} did not answer ${poll}`, { command: poll });
   }
 
   checkPresent(ch) {

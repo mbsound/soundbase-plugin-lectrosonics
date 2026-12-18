@@ -71,8 +71,10 @@ export const OFFSETS = Object.freeze({
   ip: 270,
 });
 
-/** Audio meter in half-dB steps, 0 = full scale; -120 (-60 dB) is silence. */
-export const halfDb = (raw) => raw / 2;
+/** The bottom of the audio meter, dB. */
+export const AUDIO_FLOOR_DB = -60;
+/** Audio meter: the byte is whole dB below full scale (0 = full scale), floored at -60. */
+export const audioDb = (raw) => Math.max(AUDIO_FLOOR_DB, raw);
 
 // ---------------------------------------------------------------------------
 // Value tables
@@ -238,7 +240,7 @@ function parsePoll(r) {
       block: at(OFFSETS.rxBlock[i]).str(BLOCK_BYTES).trim(),
     },
   }));
-  for (const ch of channels) ch.audioDb = halfDb(ch.audioRaw);
+  for (const ch of channels) ch.audioDb = audioDb(ch.audioRaw);
 
   const toneFrequency = (toneHi << 7) | (toneLo >> 1);
   const frame = {

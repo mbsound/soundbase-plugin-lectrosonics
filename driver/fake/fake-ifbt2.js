@@ -39,7 +39,7 @@ export function defaultState() {
         phaseInverted: false,
         pllLocked: true,
         compat: 1,
-        audioRaw: -36,
+        audioRaw: -18,
         groupTuning: 0,
         trimDb: 0,
         inputType: 1,
@@ -57,7 +57,7 @@ export function defaultState() {
         phaseInverted: false,
         pllLocked: true,
         compat: 1,
-        audioRaw: -48,
+        audioRaw: -24,
         groupTuning: 0,
         trimDb: 3,
         inputType: 2,
@@ -93,9 +93,9 @@ function buildPoll(s) {
   w.u8((c2.mute ? 0x01 : 0) | (c2.clip ? 0x10 : 0) | (f.panelLock ? 0x40 : 0) | (f.dhcp ? 0x80 : 0));
   w.u8((c1.phaseInverted ? 0x01 : 0) | (c2.phaseInverted ? 0x04 : 0) | (c1.pllLocked ? 0x10 : 0) | (c2.pllLocked ? 0x20 : 0));
   w.u8(c1.compat);
-  w.s8(c1.rfOn ? c1.audioRaw : -120);
+  w.s8(c1.audioRaw);
   w.u8(c2.compat);
-  w.s8(c2.rfOn ? c2.audioRaw : -120);
+  w.s8(c2.audioRaw);
   w.zeros(5);
   w.u8(c1.groupTuning);
   w.u8(c2.groupTuning);
@@ -175,14 +175,16 @@ export class FakeIfbt2 extends FakeLecnet {
   constructor(state = defaultState()) {
     super();
     this.state = state;
+    /** Pages this unit answers with ERROR, for exercising the driver. */
+    this.refusedPages = new Set();
   }
 
   /** Move the audio meters a little, like a live unit. */
   animate(intervalMs = 100) {
     this.every(intervalMs, () => {
       for (const ch of this.state.channels) {
-        ch.audioRaw = Math.max(-110, Math.min(-2, ch.audioRaw + Math.round((Math.random() - 0.5) * 10)));
-        ch.clip = ch.audioRaw > -4;
+        ch.audioRaw = Math.max(-58, Math.min(0, ch.audioRaw + Math.round((Math.random() - 0.5) * 6)));
+        ch.clip = ch.audioRaw > -2;
       }
     });
   }
@@ -190,7 +192,7 @@ export class FakeIfbt2 extends FakeLecnet {
   answer(line) {
     let m;
     if ((m = PAGE_RE.exec(line))) {
-      const page = buildPage(m[1].toLowerCase(), this.state);
+      const page = this.refusedPages.has(m[1].toLowerCase()) ? null : buildPage(m[1].toLowerCase(), this.state);
       return page == null ? 'ERROR' : `OK $${page}`;
     }
     if ((m = QUERY_RE.exec(line))) return this.query(m[1].toLowerCase());

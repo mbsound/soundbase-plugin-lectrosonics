@@ -9,7 +9,7 @@
 // Events:
 //   'page'      (poll, parsed)    every page read, after the keyed events below
 //   <key>       (value)           for each entry of parsed.events, e.g. 'rx', 'fast'
-//   'pollError' (Error)           a poll that failed without losing the connection
+//   'pollError' (Error, n)        a poll that failed without losing the connection; n = failures in a row
 //   'lost'      (Error)           the connection is gone; the device is finished
 //
 // A dialect is:
@@ -101,13 +101,15 @@ export class LecnetDevice extends EventEmitter {
 
   async tick() {
     if (!this.running || this.closed) return;
-    const poll = this.dialect.rotation(this, this.step);
-    this.step += 1;
     try {
+      const poll = this.dialect.rotation(this, this.step);
+      this.step += 1;
       if (poll) await this.poll(poll);
+      this.pollFailures = 0;
     } catch (err) {
       if (this.closed) return;
-      this.emit('pollError', err);
+      this.pollFailures = (this.pollFailures ?? 0) + 1;
+      this.emit('pollError', err, this.pollFailures);
     }
     this.schedule();
   }

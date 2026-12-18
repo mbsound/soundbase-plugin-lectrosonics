@@ -7,7 +7,8 @@
 // The unit has one poll page. `poll2? $` is the current form; firmware that
 // answers it with ERROR is polled with `poll? $` instead, which lacks one flag
 // byte (Flags E). Firmware before 2.0.01 also lacks the two master-volume
-// bytes. Layout, with byte offsets for a page with both:
+// bytes (an M2T-X of that age has one spare byte fewer instead). Layout, with
+// byte offsets for a page with both:
 //
 //     0  30  description (string)
 //    30  10  -
@@ -16,7 +17,7 @@
 //    78  15  input names A1, A2, B1, B2 (4 x 15)
 //   138   1  flags A    139  1  flags B    140  1  flags C
 //   141   1  key policy (firmware 4.0.00 and later, and every M2T-X)
-//   142   4  input meters A1 A2 B1 B2 (s8, dBFS + 40)
+//   142   4  input meters A1 A2 B1 B2 (s8, half-dB steps, 40 = 0 dBFS)
 //   146   4  peak hold (same order)
 //   150   4  input level A1 A2 B1 B2 (0 = -10 dBV, 1 = +4 dBu)
 //   154   4  input trim A1 A2 B1 B2 (s8, dB)
@@ -33,7 +34,7 @@
 //   then 28 bytes: backlight, 2 -, gateway 4, netmask 4, MAC 6, TCP port 2, 4 -, IP 4, 1 -
 //
 // The M2T-X does not use the flags D and master-volume bytes, nor bits 4..7 of
-// the beltpack flags.
+// the beltpack flags: its bytes 180..182 are spare (180..181 before 2.0.01).
 
 import { HexReader } from '../lecnet/hex.js';
 
@@ -81,13 +82,16 @@ export const OFFSETS = Object.freeze({
   flagsE: 219,
 });
 
-/** Page length for a layout. */
-export const pageBytes = ({ masterVolume = true, flagsE = true } = {}) => OFFSETS.flagsE - (masterVolume ? 0 : 2) + (flagsE ? 1 : 0) + TAIL_BYTES;
+/** Bytes a page lacks on firmware without master volume: both volume bytes on an M2T, one spare byte on an M2T-X. */
+const missingBytes = ({ masterVolume = true, x = false }) => (masterVolume ? 0 : x ? 1 : 2);
 
-/** Input meters arrive as s8, 40 above dBFS. */
-export const meterDb = (raw) => raw - 40;
-/** Shown for a muted input. */
-export const METER_FLOOR_DB = -120;
+/** Page length for a layout; `x` is true for an M2T-X. */
+export const pageBytes = ({ masterVolume = true, flagsE = true, x = false } = {}) => OFFSETS.flagsE - missingBytes({ masterVolume, x }) + (flagsE ? 1 : 0) + TAIL_BYTES;
+
+/** Input meters arrive as s8 in half-dB steps, 40 at full scale: -80 = -60 dBFS, 0 = -20 dBFS, 40 = 0 dBFS. */
+export const meterDb = (raw) => (raw - 40) / 2;
+/** The bottom of the meter, and what a muted input shows. */
+export const METER_FLOOR_DB = -60;
 
 // ---------------------------------------------------------------------------
 // Variants, firmware, bands
@@ -200,7 +204,7 @@ export const limiterLabel = (raw) => (raw < 0 ? 'Off' : `${raw === 0 ? '0' : -3 
 export function parsePage(poll, hex, { id = 'M2T', firmware = '' } = {}) {
   const f = featuresOf(id, firmware);
   const r = new HexReader(hex);
-  const shortLen = pageBytes({ masterVolume: f.masterVolume, flagsE: false });
+  const shortLen = pageBytes({ masterVolume: f.masterVolume, flagsE: false, x: f.x });
   if (r.length < shortLen) throw new RangeError(`page too short: ${r.length} bytes, the ${poll} layout has ${shortLen}`);
   const hasFlagsE = r.length >= shortLen + 1;
 
@@ -229,7 +233,9 @@ export function parsePage(poll, hex, { id = 'M2T', firmware = '' } = {}) {
   const scanCounter = r.u8();
   const batteryType = [r.u8(), r.u8()];
   const d = r.u8();
-  const masterVolume = f.masterVolume ? [r.u8(), r.u8()] : [null, null];
+  let masterVolume = [null, null];
+  if (f.x) r.skip(f.masterVolume ? 2 : 1);
+  else if (f.masterVolume) masterVolume = [r.u8(), r.u8()];
   const lcdTimeout = [r.u8(), r.u8()];
   const mixMode = [r.u8(), r.u8()];
   const meterMode = [r.u8(), r.u8()];

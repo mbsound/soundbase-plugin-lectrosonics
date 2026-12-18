@@ -36,7 +36,7 @@ export function defaultState() {
       { name: 'VOX MIX', frequencyKhz: 530_250, rfOn: true, pllLock: true, powerIndex: 2, compat: 0, inputNames: ['VOX L', 'VOX R'] },
     ].map((c) => ({
       ...c,
-      inputs: c.inputNames.map((name) => ({ name, mute: false, type: 0, clip: false, phaseInverted: false, meter: 20, level: 1, trim: 0 })),
+      inputs: c.inputNames.map((name) => ({ name, mute: false, type: 0, clip: false, phaseInverted: false, meterDb: -20, level: 1, trim: 0 })),
       beltpack: {
         name: c.name,
         panelLock: false,
@@ -66,6 +66,8 @@ export function defaultState() {
 // --- the page -----------------------------------------------------------------
 
 const b = (v, n) => (v ? 1 << n : 0);
+/** dBFS -> the meter byte: half-dB steps, 40 at full scale. */
+const meterByte = (db) => Math.max(-128, Math.min(127, Math.round(db * 2) + 40));
 
 /** The page for `poll2` (with flags E) or `poll` (without), in this firmware's layout. */
 export function buildPage(poll, s) {
@@ -83,8 +85,8 @@ export function buildPage(poll, s) {
   w.u8(b(ins[2].mute, 0) | b(ins[3].mute, 1) | b(ins[2].type, 2) | b(ins[3].type, 3) | b(ins[2].clip, 4) | b(ins[3].clip, 5) | b(s.frame.panelLock, 6) | b(s.frame.dhcp, 7));
   w.u8(ins.reduce((x, i, k) => x | b(i.phaseInverted, k), 0) | b(A.pllLock, 4) | b(B.pllLock, 5) | b(s.frame.rxHasKey, 6));
   w.u8(s.frame.keyPolicy);
-  for (const i of ins) w.s8(i.meter);
-  for (const i of ins) w.s8(i.meter + 3);
+  for (const i of ins) w.s8(meterByte(i.meterDb));
+  for (const i of ins) w.s8(meterByte(i.meterDb + 3));
   for (const i of ins) w.u8(i.level);
   for (const i of ins) w.s8(i.trim);
   w.u8(A.powerIndex).u8(B.powerIndex);
@@ -98,8 +100,13 @@ export function buildPage(poll, s) {
   for (const p of bps) w.s8(p.limiter);
   w.u8(s.frame.scanCounter);
   for (const p of bps) w.u8(p.batteryType);
-  w.u8(b(bps[0].volumeLock, 0) | b(bps[1].volumeLock, 1) | b(bps[0].taperLinear, 2) | b(bps[1].taperLinear, 3) | ((A.compat & 3) << 4) | ((B.compat & 3) << 6));
-  if (f.masterVolume) for (const p of bps) w.u8(p.masterVolume);
+  if (f.x) {
+    // an M2T-X leaves these bytes spare: three, or two before master volume existed
+    w.zeros(f.masterVolume ? 3 : 2);
+  } else {
+    w.u8(b(bps[0].volumeLock, 0) | b(bps[1].volumeLock, 1) | b(bps[0].taperLinear, 2) | b(bps[1].taperLinear, 3) | ((A.compat & 3) << 4) | ((B.compat & 3) << 6));
+    if (f.masterVolume) for (const p of bps) w.u8(p.masterVolume);
+  }
   for (const p of bps) w.u8(p.lcdTimeout);
   for (const p of bps) w.u8(p.mixMode);
   for (const p of bps) w.u8(p.meterMode);
@@ -138,8 +145,8 @@ export class FakeM2t extends FakeLecnet {
     this.every(intervalMs, () => {
       for (const ch of this.state.channels) {
         for (const i of ch.inputs) {
-          i.meter = Math.max(-60, Math.min(40, i.meter + Math.round((Math.random() - 0.5) * 8)));
-          i.clip = i.meter >= 38;
+          i.meterDb = Math.max(m2t.METER_FLOOR_DB, Math.min(0, i.meterDb + Math.round((Math.random() - 0.5) * 8)));
+          i.clip = i.meterDb >= -1;
         }
       }
     });

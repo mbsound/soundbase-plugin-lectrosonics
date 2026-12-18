@@ -23,6 +23,7 @@ const PROBE_TTL_MS = 15_000;
 const PROBE_TIMEOUT_MS = 1500;
 const RECONNECT_STEPS_MS = [1000, 2000, 5000, 10_000, 20_000, 30_000];
 const OFFLINE_WARNING_AFTER_MS = 5000;
+const POLL_WARNING_AFTER = 10;
 
 // ---------------------------------------------------------------------------
 // Addressing
@@ -81,20 +82,31 @@ function profileFor(device) {
 
 const simulators = new Map(); // profile key -> fake
 
-async function ensureSimulator(profile) {
-  let fake = simulators.get(profile.key);
-  if (fake) return fake;
-  fake = profile.createSimulator();
-  simulators.set(profile.key, fake);
-  await fake.start(0, '127.0.0.1');
-  fake.animate?.();
-  return fake;
+const simulatorStarts = new Map(); // profile key -> promise of a started fake
+
+/** The model's simulator, started once however many callers ask at the same moment. */
+function ensureSimulator(profile) {
+  let starting = simulatorStarts.get(profile.key);
+  if (!starting) {
+    starting = (async () => {
+      const fake = profile.createSimulator();
+      await fake.start(0, '127.0.0.1');
+      fake.animate?.();
+      simulators.set(profile.key, fake);
+      return fake;
+    })();
+    simulatorStarts.set(profile.key, starting);
+    starting.catch(() => simulatorStarts.delete(profile.key));
+  }
+  return starting;
 }
 
 async function stopSimulators() {
-  const all = [...simulators.values()];
+  const starting = [...simulatorStarts.values()];
+  simulatorStarts.clear();
   simulators.clear();
-  await Promise.all(all.map((f) => f.stop()));
+  const all = await Promise.all(starting.map((p) => p.catch(() => null)));
+  await Promise.all(all.filter(Boolean).map((f) => f.stop()));
 }
 
 /** The running simulator for a model key (default: the DSQD). */
@@ -157,7 +169,7 @@ export async function discoverDevices(pluginConfig = {}) {
         transport: { kind: 'simulated', host: '127.0.0.1', port: fake.port },
       });
     }
-  } else if (simulators.size) {
+  } else if (simulatorStarts.size) {
     await stopSimulators();
   }
   const addresses = String(pluginConfig.addresses ?? '')
@@ -197,6 +209,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
   let offlineSince = null;
   let warningTimer = null;
   let identity = null;
+  let polling = true;
 
   const adapter = {
     onState: null,
@@ -251,12 +264,27 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
     d.on('lost', (err) => {
       if (d === unit) onLost(err);
     });
+    d.on('pollError', (err, failures) => {
+      if (d !== unit) return;
+      // one bad page is noise; a run of them means the card has stopped updating
+      if (failures === POLL_WARNING_AFTER) {
+        warn([{ id: 'not-updating', severity: 'critical', message: `The ${profile.model} at ${safeHost()} is connected but its status cannot be read (${err.message}). The card is not updating. Its firmware may be one this plugin does not know.` }]);
+        polling = false;
+      }
+    });
+    d.on('page', () => {
+      if (d === unit && !polling) {
+        polling = true;
+        warn([]);
+      }
+    });
     identity = await d.open();
     if (closed) {
       d.close();
       return;
     }
     unit = d;
+    polling = true;
     attempt = 0;
     offlineSince = null;
     clearTimeout(warningTimer);

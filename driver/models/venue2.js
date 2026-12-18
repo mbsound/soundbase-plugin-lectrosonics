@@ -257,8 +257,9 @@ function parseRx(r) {
     const block = r.str(BLOCK_BYTES).trim();
     const compat = r.u8();
     const tb = r.u8();
-    const chan = r.u16le();
-    const chanStored = r.u16le();
+    // signed: a negative index reads as the block's first step, not its last
+    const chan = r.s16le();
+    const chanStored = r.s16le();
     const pilotBlock = r.u16le();
     const pilotBlockStored = r.u16le();
     r.pos = start + RX_BYTES;

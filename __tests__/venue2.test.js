@@ -119,6 +119,11 @@ test('pollrx: the channel index is clamped to the module block', () => {
   const { body } = v2.parsePage('pollrx', hexOf(b));
   assert.equal(body[0].channelIndex, 67_500 / 25 - 1);
   assert.equal(body[0].frequencyKhz, 537_575);
+  // the index is a signed 16-bit value: below zero is the block's first step
+  b.writeInt16LE(-1, o + 46);
+  b.writeInt16LE(-2, o + 48);
+  const low = v2.parsePage('pollrx', hexOf(b)).body[0];
+  assert.deepEqual([low.channelIndex, low.frequencyKhz, low.channelIndexStored, low.frequencyStoredKhz], [0, 470_100, 0, 470_100]);
 });
 
 test('polltx: 62 bytes per slot after the fast block', () => {
@@ -328,6 +333,33 @@ test('refused writes: out of range on the unit, ratio on a half-empty pair, an e
     await assert.rejects(d.setChannel(6, 'mute', true), /no module/);
     await assert.rejects(d.setArray(1, 'talkback', true).then(() => d.setArray(5, 'talkback', true)), /cannot use talkback/);
   }));
+
+test('a write that needs a page the unit will not give is refused, not a crash', async () => {
+  for (const missing of ['pollrx', 'polltx']) {
+    class Deaf extends FakeVenue2 {
+      answer(line) {
+        return line.startsWith(missing) ? 'ERROR' : super.answer(line);
+      }
+    }
+    const fake = new Deaf();
+    const port = await fake.start();
+    const d = new Venue2Device({ host: '127.0.0.1', port, pollGapMs: 5, client: { timeoutMs: 10_000 } });
+    try {
+      await d.open();
+      const refused = (err) => err.name === 'LecnetError' && new RegExp(`did not answer ${missing}`).test(err.message);
+      await assert.rejects(d.setFrequency(1, 650_000), refused, `${missing}: frequency`);
+      if (missing === 'pollrx') {
+        await assert.rejects(d.setArray(1, 'audioLevel', 3), refused, 'all-slot setting');
+        await assert.rejects(d.setDiversity(3, 1), refused, 'diversity');
+        await assert.rejects(d.setChannel(1, 'mute', true), refused, 'per-slot setting');
+      }
+      assert.ok(!fake.log.some((l) => /^rx\w+\(/.test(l) && l.includes('=')), 'nothing was written');
+    } finally {
+      d.close();
+      await fake.stop();
+    }
+  }
+});
 
 test('a name with a quote never reaches the unit', () =>
   withUnit(async (d, fake) => {

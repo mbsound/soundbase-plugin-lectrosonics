@@ -46,10 +46,15 @@ export class LecnetClient extends EventEmitter {
   async connect() {
     await new Promise((resolve, reject) => {
       const socket = net.createConnection({ host: this.host, port: this.port });
+      socket.once('close', () => {
+        clearTimeout(timer);
+        if (!this.socket) reject(new LecnetError(this.closed ? 'connection closed' : `cannot reach ${this.host}:${this.port}`));
+      });
       const timer = setTimeout(() => {
         socket.destroy();
         reject(new LecnetError(`no answer from ${this.host}:${this.port} within ${this.connectTimeoutMs} ms`));
       }, this.connectTimeoutMs);
+      this.connecting = socket;
       socket.once('connect', () => {
         clearTimeout(timer);
         socket.setNoDelay(true);
@@ -62,7 +67,12 @@ export class LecnetClient extends EventEmitter {
         reject(new LecnetError(`cannot reach ${this.host}:${this.port}: ${err.code ?? err.message}`));
       });
     });
-    this.socket.setEncoding('latin1');
+    if (this.closed) {
+      // closed while the connection was being made: do not hold the unit's one control connection
+      this.socket.destroy();
+      throw new LecnetError('connection closed');
+    }
+    this.socket.setEncoding('utf8');
     this.socket.on('data', (chunk) => this.onData(chunk));
     this.socket.on('error', (err) => this.fail(new LecnetError(`connection to ${this.host} failed: ${err.code ?? err.message}`)));
     this.socket.on('close', () => this.fail(new LecnetError(`${this.host} closed the connection`)));
@@ -82,6 +92,7 @@ export class LecnetClient extends EventEmitter {
   }
 
   onLine(line) {
+    if (line.trim() === '') return; // a blank line answers nothing
     const req = this.inFlight;
     // Only a line that arrives after its request went out answers it. The quiet
     // gap delays sending; it must not also drop the reply to a request it let through.
@@ -153,7 +164,10 @@ export class LecnetClient extends EventEmitter {
   }
 
   close() {
-    if (this.closed) return;
+    if (this.closed) {
+      this.socket?.destroy();
+      return;
+    }
     this.closed = true;
     const pending = [this.inFlight, ...this.queue].filter(Boolean);
     this.inFlight = null;
@@ -164,6 +178,7 @@ export class LecnetClient extends EventEmitter {
     }
     this.socket?.end();
     this.socket?.destroy();
+    this.connecting?.destroy();
   }
 
   // --- the three shapes of exchange ---------------------------------------
