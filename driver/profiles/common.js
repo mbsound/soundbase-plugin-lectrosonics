@@ -153,6 +153,9 @@ const SHORT_MODES = Object.freeze({
   '300 Series': '300',
   'IFB Series': 'IFB',
   'JA Mode 3': 'JA M3',
+  'Mode 3 (Sennheiser HiDyn Plus)': 'Mode 3',
+  'Mode 6 (Shure UHF-R)': 'Mode 6',
+  'Mode 7 (Audio Ltd 2020/2040 & Q5X)': 'Mode 7',
   Talkback: 'TB',
 });
 export const shortMode = (label) => SHORT_MODES[label] ?? String(label ?? '');

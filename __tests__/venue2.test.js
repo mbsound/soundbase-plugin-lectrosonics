@@ -452,3 +452,12 @@ test('bad values are a 400', () =>
       await assert.rejects(profile.apply(d, c, emit), (err) => err instanceof HttpError && err.status === 400, JSON.stringify(c));
     }
   }));
+
+test('modes 3, 6 and 7 name the systems they work with; the card cell keeps the short name', async () => {
+  const { shortMode } = await import('../driver/profiles/common.js');
+  assert.equal(v2.compatLabel(3), 'Mode 3 (Sennheiser HiDyn Plus)');
+  assert.equal(v2.compatLabel(6), 'Mode 6 (Shure UHF-R)');
+  assert.equal(v2.compatLabel(7), 'Mode 7 (Audio Ltd 2020/2040 & Q5X)');
+  assert.equal(v2.compatCode('Mode 6 (Shure UHF-R)'), 6);
+  assert.deepEqual([3, 6, 7].map((c) => shortMode(v2.compatLabel(c))), ['Mode 3', 'Mode 6', 'Mode 7']);
+});
