@@ -12,6 +12,17 @@ import { LecnetDevice } from '../lecnet/device.js';
 import { LecnetError, UNQUOTABLE } from '../lecnet/reply.js';
 import * as dsqd from './dsqd.js';
 
+/** -1, 0, 1 comparing dotted versions such as 2.1.04. */
+export function compareVersions(a, b) {
+  const pa = String(a ?? '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b ?? '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  return 0;
+}
+
 /** The poll rotation. Every page refreshes the meters; pollrx comes round most often. */
 const ROTATION = Object.freeze(['pollrx', 'polltx', 'pollrx', 'pollmf']);
 
@@ -39,6 +50,10 @@ export const DSQD_DIALECT = Object.freeze({
   async probe(device) {
     device.features.testTones = (await device.client.page('polltt')) != null;
     if (device.features.testTones) await device.poll('polltt');
+    device.features.locale = (await device.client.query('locale').catch(() => 'NA')).trim().slice(0, 2).toUpperCase() || 'NA';
+    const fw = device.identity.firmware;
+    const first = device.identity.hardware === 'DSQD-0';
+    device.features.alertMaxHours = compareVersions(fw, first ? '1.2.02' : '2.1.04') >= 0 ? 100 : 10;
   },
 
   rotation(device, step) {
@@ -101,6 +116,94 @@ export class DsqdDevice extends LecnetDevice {
     pairs[Math.ceil(ch / 2) - 1] = mode;
     const events = await this.set('rxdivmode', '*', pairs, 'pollrx');
     return events?.rx;
+  }
+
+  // --- infrared transfers ------------------------------------------------------
+
+  /**
+   * Run an IR transfer and wait for its outcome. The unit answers `irok?` with
+   * 255 while the transfer is under way, 0 when it failed, and anything else
+   * when it succeeded. Polling pauses meanwhile.
+   */
+  async irTransfer(line, { timeoutMs = 15_000, gapMs = 200 } = {}) {
+    const wasRunning = this.running;
+    this.running = false;
+    clearTimeout(this.loopTimer);
+    try {
+      await this.send(line);
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const reply = await this.client.ask('irok?');
+        if (/ERROR/i.test(reply)) return true;
+        const code = Number(String(reply).trim().split(/\s+/)[1]);
+        if (code !== 255) return code !== 0;
+        if (Date.now() > deadline) return false;
+        await new Promise((r) => setTimeout(r, gapMs));
+      }
+    } finally {
+      if (wasRunning && !this.closed) {
+        this.running = true;
+        this.schedule();
+      }
+    }
+  }
+
+  async irChannel(ch, action) {
+    this.checkChannel(ch, dsqd.CHANNELS);
+    const build = dsqd.IR_ACTIONS[action];
+    if (!build) throw new LecnetError(`unknown IR action ${action}`);
+    const ok = await this.irTransfer(build(ch));
+    if (action === 'Get all') {
+      await this.poll('pollrx');
+      await this.poll('polltx');
+    }
+    return ok;
+  }
+
+  // --- the frame ------------------------------------------------------------------
+
+  /** A frame setting `name=value`; resolves the read-back frame page. */
+  async setFrame(name, value) {
+    const events = await this.set(name, null, value, 'pollmf');
+    return events?.mf;
+  }
+
+  /** Change the key type. The unit drops its key; transmitters need the new one. */
+  async setKeyPolicy(type) {
+    if (!(type >= 0 && type < dsqd.KEY_TYPES.length)) throw new LecnetError(`key type ${type} does not exist`);
+    return this.setFrame('kpolicy', type);
+  }
+
+  async createKey() {
+    await this.send('createkey');
+    return (await this.poll('pollmf'))?.events?.mf;
+  }
+
+  /** Battery timer alert for channel `ch`, minutes, or null for off. */
+  async setBatteryAlert(ch, minutes) {
+    this.checkChannel(ch, dsqd.CHANNELS);
+    const max = this.features.alertMaxHours ?? 10;
+    const wire = minutes == null ? dsqd.alertOffValue(max) : dsqd.alertToWire(Math.min(Math.max(1, Math.round(minutes)), dsqd.alertOffValue(max)));
+    const events = await this.set('txbalert', ch, wire, 'polltx');
+    return events?.tx;
+  }
+
+  async resetBatteryTimer(ch) {
+    this.checkChannel(ch, dsqd.CHANNELS);
+    await this.send(`txbtime(${ch})=0`);
+    return (await this.poll('pollrx'))?.events;
+  }
+
+  /** Rewrite user group `g` (1-4): its name and its frequencies, kHz. Resolves the read-back groups. */
+  async setUserGroup(g, { name, frequencies }) {
+    if (!(g >= 1 && g <= dsqd.UG_GROUPS)) throw new LecnetError(`group ${g} does not exist`);
+    if (name != null) {
+      const text = String(name).slice(0, dsqd.UG_NAME_MAX);
+      if (UNQUOTABLE.test(text)) throw new LecnetError('a group name cannot contain quotes or backslashes');
+      await this.send(`usrgrpname(${g})="${text}"`);
+    }
+    if (frequencies) await this.send(`usrgrpfreq(${g})=$${dsqd.groupWire(frequencies)}`);
+    return (await this.poll('pollug'))?.events?.ug;
   }
 
   async setDescription(text) {

@@ -372,3 +372,115 @@ test('the channel carrying another channel\'s talkback shows TBO, lit only while
   assert.deepEqual(seen.get('x.lectrosonics.talkbackOutActive').channels, { 1: false, 2: false, 3: true, 4: false });
   assert.equal(seen.get('meters').channels[3].rf1, -77, 'channel 3 keeps receiving');
 });
+
+// --- everything else the manual describes ---------------------------------------
+
+async function withProfile(fn, state) {
+  const { default: profile } = await import('../driver/profiles/dsqd.js');
+  await withUnit(async (d, fake) => {
+    await d.open();
+    const seen = new Map();
+    const emit = (k, v) => seen.set(k, v);
+    const apply = (propertyId, value, channelIndex) => profile.apply(d, { propertyId, value, ...(channelIndex ? { channelIndex } : {}) }, emit);
+    await fn({ d, fake, seen, apply, profile });
+  }, state);
+}
+
+test('IR sync: send frequency, send all and get all per channel, waiting out the busy reply', () =>
+  withProfile(async ({ fake, seen, apply }) => {
+    await apply('irSync', 'Send all', 1);
+    assert.ok(fake.log.includes('txsendset(1)'));
+    assert.ok(fake.log.filter((l) => l === 'irok?').length >= 2, 'polled while the unit reported busy');
+    assert.match(seen.get('x.lectrosonics.irSyncResult').channels[1], /^Send all: done \d\d:\d\d$/);
+    assert.equal(seen.get('x.lectrosonics.irSync').channels[1], '—', 'the choice returns to —');
+    await apply('irSync', 'Send frequency', 3);
+    assert.ok(fake.log.includes('txsendfreq(3)'));
+    await apply('irSync', 'Get all', 2);
+    assert.equal(seen.get('channelName').channels[2], 'FROM TX', 'get all reads the transmitter\'s settings back');
+  }));
+
+test('IR sync: two-way transfers are refused in hybrid modes; a failed transfer says so', () =>
+  withProfile(async ({ fake, seen, apply }) => {
+    await assert.rejects(apply('irSync', 'Get all', 3), (e) => e.status === 409 && /needs a digital transmitter/.test(e.message));
+    fake.irFails = true;
+    await assert.rejects(apply('irSync', 'Send frequency', 1), (e) => e.status === 409 && /failed/.test(e.message));
+    assert.match(seen.get('x.lectrosonics.irSyncResult').channels[1], /^Send frequency: failed/);
+  }));
+
+test('encryption: key type, create, wipe and send; Universal needs no key', () =>
+  withProfile(async ({ fake, seen, apply }) => {
+    await assert.rejects(apply('keyAction', 'Create key'), (e) => e.status === 409 && /Universal/.test(e.message));
+    await apply('keyType', 'Shared');
+    assert.ok(fake.log.includes('kpolicy=1'));
+    assert.equal(seen.get('x.lectrosonics.keyStatus'), 'No key: create one');
+    await apply('keyAction', 'Create key');
+    assert.equal(seen.get('x.lectrosonics.keyStatus'), 'Key stored');
+    await apply('keyAction', 'Send key (IR)');
+    assert.ok(fake.log.includes('irsendkey'));
+    await apply('keyAction', 'Wipe key');
+    assert.equal(seen.get('x.lectrosonics.keyStatus'), 'No key: create one');
+    await apply('keyType', 'Volatile');
+    await apply('keyAction', 'Create key');
+    assert.equal(seen.get('x.lectrosonics.keyStatus'), 'Key held until power-off');
+  }));
+
+test('front panel and antenna bias power are set and read back', () =>
+  withProfile(async ({ fake, seen, apply }) => {
+    await apply('panelLock', true);
+    await apply('lcdBrightness', '50%');
+    await apply('lcdTimeout', '5 minutes');
+    await apply('antennaPower', 'Antenna B');
+    assert.deepEqual(fake.log.filter((l) => /^(fplock|fplcdbl|fplcdbltime|phantpwr)=/.test(l)), ['fplock=1', 'fplcdbl=2', 'fplcdbltime=2', 'phantpwr=2']);
+    assert.equal(seen.get('x.lectrosonics.panelLock'), true);
+    assert.equal(seen.get('x.lectrosonics.lcdBrightness'), '50%');
+    assert.equal(seen.get('x.lectrosonics.lcdTimeout'), '5 minutes');
+    assert.equal(seen.get('x.lectrosonics.antennaPower'), 'Antenna B');
+  }));
+
+test('battery timer alert: on, minutes and off use the unit\'s minutes-1 encoding; reset zeroes the timer', () =>
+  withProfile(async ({ d, fake, seen, apply }) => {
+    assert.equal(d.features.alertMaxHours, 100, 'firmware 2.1.04 on current hardware allows 100 hours');
+    await apply('batteryAlertMinutes', 90, 2);
+    assert.ok(fake.log.includes('txbalert(2)=89'));
+    assert.equal(seen.get('x.lectrosonics.batteryAlertMinutes').channels[2], 90);
+    await apply('batteryAlertOn', false, 2);
+    assert.ok(fake.log.includes('txbalert(2)=5999'), 'off is the 100-hour maximum');
+    assert.equal(seen.get('x.lectrosonics.batteryAlertOn').channels[2], false);
+    await apply('batteryAlertOn', true, 2);
+    assert.ok(fake.log.includes('txbalert(2)=239'), 'back on at four hours');
+    await apply('resetBatteryTimer', true, 1);
+    assert.ok(fake.log.includes('txbtime(1)=0'));
+    assert.equal(fake.state.channels[0].fast.batteryTimerMin, 0);
+    assert.equal(seen.get('x.lectrosonics.resetBatteryTimer').channels[1], false, 'the switch springs back');
+  }));
+
+test('tuning groups: rename and rewrite a group, snapped to the grid, capped at 32', () =>
+  withProfile(async ({ fake, seen, apply }) => {
+    await apply('groupVName', 'ROAD');
+    assert.ok(fake.log.includes('usrgrpname(2)="ROAD"'));
+    await apply('groupVList', '600, 512.13 541.975;600');
+    assert.deepEqual(fake.state.groups[1].frequencies, [600_000, 512_125, 541_975], 'snapped to 25 kHz, repeats dropped');
+    assert.equal(seen.get('x.lectrosonics.groupVList'), '600.000, 512.125, 541.975');
+    await assert.rejects(apply('groupVList', 'abc'), (e) => e.status === 400);
+    await assert.rejects(apply('groupVList', Array.from({ length: 33 }, (_, i) => 500 + i).join(',')), (e) => e.status === 400 && /at most 32/.test(e.message));
+    await apply('groupTransfer', 'Send groups (IR)');
+    assert.ok(fake.log.includes('usrgrpsend'));
+  }));
+
+test('locale: NA stops tuning at 607.950 MHz, EU tunes to 614.375 MHz', () =>
+  withProfile(async ({ d, seen, apply, profile }) => {
+    assert.equal(d.features.locale, 'NA');
+    assert.equal(profile.properties(d).find((p) => p.id === 'frequency').value.max, 607.95);
+    await apply('frequency', 612, 1);
+    assert.equal(seen.get('frequency').channels[1], 607.95, 'clamped to the NA limit');
+  }));
+
+test('locale EU allows the whole band', async () => {
+  const state = defaultState();
+  state.locale = 'EU';
+  await withProfile(async ({ d, seen, apply, profile }) => {
+    assert.equal(profile.properties(d).find((p) => p.id === 'frequency').value.max, 614.375);
+    await apply('frequency', 612, 1);
+    assert.equal(seen.get('frequency').channels[1], 612);
+  }, state);
+});

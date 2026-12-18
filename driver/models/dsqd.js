@@ -55,7 +55,7 @@ export const compatCode = (label) => COMPAT_MODES.find((m) => m.label === label)
 /** Hybrid modes: the transmitter's narrow block matters and the tx block is sent with it. */
 export const isHybrid = (code) => code >= 3 && code <= 6;
 
-export const SMART_NR = Object.freeze(['Off', 'Normal', 'Full']);
+export const SMART_NR = Object.freeze(['Off', 'Normal', 'High']);
 
 /**
  * Transmitter battery types. In a hybrid mode the receiver holds the type
@@ -89,6 +89,42 @@ export const PHANTOM_POWER = Object.freeze(['Off', 'Antenna A', 'Antenna B', 'Bo
 export const AUDIO_LEVEL = Object.freeze({ min: -35, max: 8 });
 /** Tuning range and step, kHz (470.100-614.375 MHz). */
 export const TUNING = Object.freeze({ minKhz: 470_100, maxKhz: 614_375, stepKhz: 25 });
+/** The NA locale stops short of the 608-614 MHz radio astronomy band; EU tunes the whole range. */
+export const tuningFor = (locale) => (String(locale ?? '').toUpperCase().startsWith('EU') ? TUNING : Object.freeze({ ...TUNING, maxKhz: 607_950 }));
+
+/** Front panel. */
+export const LCD_BRIGHTNESS = Object.freeze(['100%', '75%', '50%', '25%']);
+export const LCD_TIMEOUT = Object.freeze(['Always on', '30 seconds', '5 minutes']);
+/** Antenna bias (DC) power on the antenna inputs. */
+export const ANTENNA_POWER = Object.freeze(['Off', 'Antenna A', 'Antenna B', 'Both']);
+/** Encryption key types, least to most secure. Keys apply in the digital modes. */
+export const KEY_TYPES = Object.freeze(['Universal', 'Shared', 'Standard', 'Volatile']);
+
+/**
+ * Transmitter battery timer alert, minutes. The unit holds minutes - 1; the
+ * value for "off" is the timer's maximum, 100 hours on current firmware and
+ * 10 hours before it.
+ */
+export const alertOffValue = (maxHours) => maxHours * 60 - 1;
+export const alertToWire = (minutes) => minutes - 1;
+export const alertFromWire = (wire, maxHours) => (wire >= alertOffValue(maxHours) ? null : wire + 1);
+
+/** Infrared transfers to a transmitter held to the front-panel IR port. */
+export const IR_ACTIONS = Object.freeze({
+  'Send frequency': (ch) => `txsendfreq(${ch})`,
+  'Send all': (ch) => `txsendset(${ch})`,
+  'Get all': (ch) => `txgetset(${ch})`,
+});
+/** Send all and Get all need a digital transmitter: two-way IR. */
+export const irActionsFor = (compat) => (isDigital(compat) ? Object.keys(IR_ACTIONS) : ['Send frequency']);
+
+/** User groups: up to 32 frequencies each, written in 25 kHz units, big-endian, FFFF for an empty slot. */
+export const UG_NAME_MAX = 8;
+export const groupWire = (khzList) => {
+  const out = Buffer.alloc(UG_SLOTS * 2, 0xff);
+  khzList.slice(0, UG_SLOTS).forEach((khz, i) => out.writeUInt16BE(khz / UG_STEP_KHZ, i * 2));
+  return out.toString('hex').toUpperCase();
+};
 
 export const POLLS = Object.freeze({
   tt: 'polltt',

@@ -236,9 +236,47 @@ export class FakeDsqd extends FakeLecnet {
       if (!['pollrx', 'polltx', 'pollmf', 'pollug', 'polltt'].includes(poll)) return 'ERROR';
       return `OK $${buildPage(poll, this.state)}`;
     }
+    if (/^irok\?$/i.test(line)) {
+      // a transfer reports busy (255) once, then its outcome: 0 failed, 1 succeeded
+      if (this.irPending == null) return 'OK 1';
+      if (this.irPending.busy-- > 0) return 'OK 255';
+      const ok = this.irPending.ok;
+      this.irPending = null;
+      return `OK ${ok ? 1 : 0}`;
+    }
     if ((m = QUERY_RE.exec(line))) return this.query(m[1].toLowerCase(), m[2]);
     if ((m = SET_RE.exec(line))) return this.set(m[1].toLowerCase(), m[2], m[3]) ? 'OK' : 'ERROR';
+    if ((m = /^([a-z]+)(?:\((\d)\))?$/i.exec(line))) return this.action(m[1].toLowerCase(), m[2] ? Number(m[2]) : null) ? 'OK' : 'ERROR';
     return 'ERROR';
+  }
+
+  /** Actions with no value: IR transfers and key creation. `irFails` makes the next transfer fail. */
+  action(name, ch) {
+    const s = this.state;
+    const ir = (ok = !this.irFails) => {
+      this.irFails = false;
+      this.irPending = { busy: 1, ok };
+      return true;
+    };
+    switch (name) {
+      case 'txsendfreq':
+      case 'txsendset':
+      case 'txgetset':
+        if (!(ch >= 1 && ch <= s.channels.length)) return false;
+        if (name === 'txgetset' && this.irPending == null && !this.irFails) s.channels[ch - 1].rx.name = 'FROM TX';
+        return ir();
+      case 'irsendkey':
+      case 'usrgrpsend':
+      case 'usrgrpget':
+        return ir();
+      case 'createkey':
+        if (s.mf.keyPolicy === 0) return false;
+        s.mf.rxHasKey = true;
+        s.mf.rxKeyStored = s.mf.keyPolicy !== 3;
+        return true;
+      default:
+        return false;
+    }
   }
 
   query(name, index) {
@@ -357,6 +395,53 @@ export class FakeDsqd extends FakeLecnet {
         return true;
       case 'locale':
         return true;
+      case 'fplock':
+        s.mf.panelLock = num(values[0]) === 1;
+        return true;
+      case 'fplcdbl':
+        if (!(num(values[0]) >= 0 && num(values[0]) <= 3)) return false;
+        s.mf.backlight = num(values[0]);
+        return true;
+      case 'fplcdbltime':
+        if (!(num(values[0]) >= 0 && num(values[0]) <= 2)) return false;
+        s.mf.lcdTimeout = num(values[0]);
+        return true;
+      case 'phantpwr':
+        if (!(num(values[0]) >= 0 && num(values[0]) <= 3)) return false;
+        s.mf.phantomPower = num(values[0]);
+        return true;
+      case 'kpolicy':
+        if (!(num(values[0]) >= 0 && num(values[0]) <= 3)) return false;
+        s.mf.keyPolicy = num(values[0]);
+        s.mf.rxHasKey = false;
+        s.mf.rxKeyStored = false;
+        return true;
+      case 'txbalert':
+        if (!(num(values[0]) >= 0 && num(values[0]) <= 5999)) return false;
+        each((c, v) => (c.tx[1].batteryAlertMin = num(v)));
+        return true;
+      case 'txbtime':
+        each((c) => (c.fast.batteryTimerMin = 0));
+        return true;
+      case 'usrgrpname':
+        if (!(Number(index) >= 1 && Number(index) <= 4)) return false;
+        s.groups[Number(index) - 1].name = unquote(raw).slice(0, 8);
+        s.mf.groupCounter += 1;
+        return true;
+      case 'usrgrpfreq': {
+        const g = Number(index);
+        const hex = String(raw).replace(/^\$/, '');
+        if (!(g >= 1 && g <= 4) || hex.length !== 128) return false;
+        const b = Buffer.from(hex, 'hex');
+        const list = [];
+        for (let k = 0; k < 32; k++) {
+          const v = b.readUInt16BE(k * 2);
+          if (v !== 0xffff) list.push(v * dsqd.UG_STEP_KHZ);
+        }
+        s.groups[g - 1].frequencies = list;
+        s.mf.groupCounter += 1;
+        return true;
+      }
       default:
         return false;
     }
