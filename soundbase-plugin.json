@@ -1615,7 +1615,8 @@
       "type": "textinput",
       "label": "IP address",
       "required": true,
-      "help": "The unit's IPv4 address. Lectrosonics units are not found automatically; read the address from the unit's network menu."
+      "manualOnly": true,
+      "help": "The unit's IPv4 address, from its front-panel network menu."
     },
     {
       "id": "port",
@@ -1625,6 +1626,7 @@
       "min": 1,
       "max": 65535,
       "step": 1,
+      "manualOnly": true,
       "help": "The control port. 4080 unless it was changed on the unit."
     }
   ],
@@ -1632,14 +1634,21 @@
     {
       "id": "discoveryNote",
       "type": "static-text",
-      "label": "Lectrosonics units (DSQD, M2T, IFBT2, Venue 2, OctoPack2, DR) do not announce themselves on the network. Add each unit by IP address, or list addresses below so the device picker offers them."
+      "label": "Lectrosonics units (DSQD, M2T, IFBT2, Venue 2, OctoPack2, DR) do not announce themselves on the network, so the plugin looks for them at the addresses you give it. Units it finds are offered in the device picker. A unit can also be added by its IP address."
     },
     {
       "id": "addresses",
       "type": "textinput",
-      "label": "Unit addresses",
+      "label": "Where to look",
       "default": "",
-      "help": "Comma-separated IP addresses (optionally ip:port) to ask, each time the device picker is open, what unit answers there."
+      "help": "Addresses to check for Lectrosonics units, separated by commas or spaces. Each can be:\n\n- one address: `192.0.2.40`\n- an address on another port: `192.0.2.40:4081`\n- a range: `192.0.2.10-60` or `192.0.2.10-192.0.2.60`\n- a subnet: `192.0.2.0/24`\n\nUp to 1024 addresses. Found units are checked again every 15 seconds, empty addresses every minute."
+    },
+    {
+      "id": "scanLocalNetworks",
+      "type": "checkbox",
+      "label": "Also search this computer's networks",
+      "default": false,
+      "help": "Checks every address on each network this computer is on (up to a /22 each) for a unit on port 4080. Leave it off on a network whose operators would object to a scan; list the units' addresses or range above instead."
     },
     {
       "id": "simulate",

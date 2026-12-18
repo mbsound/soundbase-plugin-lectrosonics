@@ -22,15 +22,18 @@ covered by this network plugin.
 
 ## Adding a unit
 
-Lectrosonics units do not announce themselves on the network, so SoundBase
-cannot find them on its own:
+Lectrosonics units do not announce themselves on the network, so the plugin
+looks for them where you tell it to:
 
-- **Add a device** → choose the model → enter the unit's IP address
-  (from its front-panel network menu). The control port is 4080 unless it was
-  changed on the unit.
-- Or list addresses in the plugin settings (**Unit addresses**, comma
-  separated, `ip` or `ip:port`). Every listed address that answers as a
-  supported unit is then offered in the device picker.
+- **Plugin settings → Where to look**: addresses separated by commas or spaces.
+  Each entry can be a single address (`192.0.2.40`), an address on another port
+  (`192.0.2.40:4081`), a range (`192.0.2.10-60`) or a subnet (`192.0.2.0/24`), up
+  to 1024 addresses. Every unit found there is offered in the device picker,
+  named by model, address and serial number.
+- **Also search this computer's networks**: checks every address of each network
+  the computer is on. Off by default, because it is a port scan; use it where
+  that is welcome.
+- Or **add a device by hand**: choose the model and enter its IP address.
 
 The unit takes one control connection at a time: close Wireless Designer's
 connection to a unit before adding it here.

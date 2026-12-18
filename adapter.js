@@ -7,6 +7,7 @@
 // page into state. A lost connection is retried for as long as the device
 // stays added, with the card showing it offline meanwhile.
 
+import { networkInterfaces } from 'node:os';
 import { HttpError } from '@soundbase/plugin-shell';
 import { LecnetClient, DEFAULT_PORT } from './driver/lecnet/client.js';
 import { PROFILES, profileForModel, profileForProduct, profileForSimId } from './driver/profiles/index.js';
@@ -19,7 +20,6 @@ export const SIM_ID_PREFIX = 'sim:';
 export const SIM_DEVICE_ID = 'sim:dsqd';
 export const simId = (profile) => `${SIM_ID_PREFIX}${profile.key}`;
 
-const PROBE_TTL_MS = 15_000;
 const PROBE_TIMEOUT_MS = 1500;
 const RECONNECT_STEPS_MS = [1000, 2000, 5000, 10_000, 20_000, 30_000];
 const OFFLINE_WARNING_AFTER_MS = 5000;
@@ -116,11 +116,99 @@ export const getSimulator = (key = 'dsqd') => simulators.get(key) ?? null;
 // Discovery
 // ---------------------------------------------------------------------------
 
+// Units do not announce themselves, so discovery asks addresses directly: the
+// ones listed in the plugin settings (single addresses, ranges, subnets) and,
+// when the user allows it, every address on this computer's own networks.
+// Each address is probed in the background and remembered; discoverDevices
+// only reads what the probes have found, so it always returns at once.
+
+const MAX_TARGETS = 1024;
+const SWEEP_CONCURRENCY = 64;
+const SWEEP_CONNECT_TIMEOUT_MS = 400;
+const RECHECK_FOUND_MS = 15_000;
+const RECHECK_EMPTY_MS = 60_000;
+
+const ipToInt = (ip) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+const intToIp = (n) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join('.');
+
+/**
+ * Addresses from the settings text. Accepts, separated by commas, spaces or new lines:
+ *   192.0.2.40   192.0.2.40:4081   192.0.2.10-60   192.0.2.10-192.0.2.60   192.0.2.0/24
+ * Returns { targets: [{ host, port }], invalid: [token], truncated }.
+ */
+export function parseTargets(text) {
+  const targets = [];
+  const seen = new Set();
+  const invalid = [];
+  let truncated = false;
+  const add = (host, port) => {
+    const key = `${host}:${port}`;
+    if (seen.has(key)) return;
+    if (targets.length >= MAX_TARGETS) {
+      truncated = true;
+      return;
+    }
+    seen.add(key);
+    targets.push({ host, port });
+  };
+  for (const token of String(text ?? '').split(/[,;\s]+/).filter(Boolean)) {
+    const m = /^([\d.]+)(?:(?:-([\d.]+))|(?:\/(\d{1,2})))?(?::(\d{1,5}))?$/.exec(token);
+    const port = m?.[4] ? Number(m[4]) : DEFAULT_PORT;
+    if (!m || !isIpv4(m[1]) || port < 1 || port > 65535) {
+      invalid.push(token);
+      continue;
+    }
+    let from = ipToInt(m[1]);
+    let to = from;
+    if (m[2] != null) {
+      const end = /^\d{1,3}$/.test(m[2]) ? m[1].replace(/\d+$/, m[2]) : m[2];
+      if (!isIpv4(end) || ipToInt(end) < from) {
+        invalid.push(token);
+        continue;
+      }
+      to = ipToInt(end);
+    } else if (m[3] != null) {
+      const bits = Number(m[3]);
+      if (bits < 16 || bits > 32) {
+        invalid.push(token);
+        continue;
+      }
+      const size = 2 ** (32 - bits);
+      from = Math.floor(from / size) * size;
+      to = from + size - 1;
+      if (bits <= 30) {
+        from += 1; // network address
+        to -= 1; // broadcast address
+      }
+    }
+    for (let n = from; n <= to && !truncated; n += 1) add(intToIp(n), port);
+  }
+  return { targets, invalid, truncated };
+}
+
+/** Every host address on this computer's own IPv4 networks (each capped at a /22). */
+export function localNetworkTargets() {
+  const ranges = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const nic of list ?? []) {
+      if (nic.family !== 'IPv4' || nic.internal || !nic.cidr) continue;
+      const bits = Math.max(22, Number(nic.cidr.split('/')[1]));
+      if (bits >= 31) continue;
+      ranges.push(`${nic.address}/${bits}`);
+    }
+  }
+  const { targets } = parseTargets(ranges.join(' '));
+  const own = new Set(Object.values(networkInterfaces()).flat().map((n) => n?.address));
+  return targets.filter((t) => !own.has(t.host));
+}
+
 const probes = new Map(); // "host:port" -> { at, result, pending }
+/** Addresses a device of this plugin is connected to: probing them could take the unit's one control connection. */
+const connectedHosts = new Set();
 
 /** Ask one address what unit is there. Resolves { model, serial } or null; never throws. */
-export async function probe({ host, port }) {
-  const client = new LecnetClient({ host, port, timeoutMs: PROBE_TIMEOUT_MS, connectTimeoutMs: PROBE_TIMEOUT_MS });
+export async function probe({ host, port }, { connectTimeoutMs = PROBE_TIMEOUT_MS } = {}) {
+  const client = new LecnetClient({ host, port, timeoutMs: PROBE_TIMEOUT_MS, connectTimeoutMs });
   try {
     await client.connect();
     const model = (await client.query('id')).trim();
@@ -133,21 +221,36 @@ export async function probe({ host, port }) {
   }
 }
 
-function probeCached(addr) {
-  const key = `${addr.host}:${addr.port}`;
+let sweeping = null;
+
+/** Probe every target that is due, a batch at a time, in the background. */
+function sweep(targets) {
+  if (sweeping) return sweeping;
   const now = Date.now();
-  let entry = probes.get(key);
-  if (!entry || (!entry.pending && now - entry.at > PROBE_TTL_MS)) {
-    entry = { at: now, result: entry?.result ?? null, pending: null };
-    entry.pending = probe(addr).then((result) => {
-      entry.result = result;
-      entry.at = Date.now();
-      entry.pending = null;
-    });
-    probes.set(key, entry);
-  }
-  return entry.result;
+  const due = targets.filter((t) => {
+    const key = `${t.host}:${t.port}`;
+    if (connectedHosts.has(key)) return false;
+    const entry = probes.get(key);
+    return !entry || now - entry.at > (entry.result ? RECHECK_FOUND_MS : RECHECK_EMPTY_MS);
+  });
+  if (!due.length) return null;
+  sweeping = (async () => {
+    const queue = [...due];
+    const worker = async () => {
+      for (let t = queue.shift(); t; t = queue.shift()) {
+        const result = await probe(t, { connectTimeoutMs: due.length > 1 ? SWEEP_CONNECT_TIMEOUT_MS : PROBE_TIMEOUT_MS });
+        probes.set(`${t.host}:${t.port}`, { at: Date.now(), result });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SWEEP_CONCURRENCY, queue.length) }, worker));
+  })().finally(() => {
+    sweeping = null;
+  });
+  return sweeping;
 }
+
+/** Resolves when the sweep in progress (if any) is done. For tests and the CLI. */
+export const sweepDone = () => sweeping ?? Promise.resolve();
 
 export const resetProbes = () => probes.clear();
 
@@ -166,23 +269,26 @@ export async function discoverDevices(pluginConfig = {}) {
         id: simId(profile),
         name: `${profile.model} (simulated)`,
         product: profile.product,
-        transport: { kind: 'simulated', host: '127.0.0.1', port: fake.port },
+        // no host: SoundBase refuses a second device at the same host, and every simulator is on loopback
+        transport: { kind: 'simulated', port: fake.port },
       });
     }
   } else if (simulatorStarts.size) {
     await stopSimulators();
   }
-  const addresses = String(pluginConfig.addresses ?? '')
-    .split(/[,\s]+/)
-    .map(parseAddress)
-    .filter(Boolean);
-  for (const addr of addresses) {
-    const unit = probeCached(addr);
+  const { targets } = parseTargets(pluginConfig.addresses);
+  if (pluginConfig.scanLocalNetworks === true) {
+    const listed = new Set(targets.map((t) => `${t.host}:${t.port}`));
+    for (const t of localNetworkTargets()) if (!listed.has(`${t.host}:${t.port}`) && targets.length < MAX_TARGETS * 2) targets.push(t);
+  }
+  sweep(targets);
+  for (const addr of targets) {
+    const unit = probes.get(`${addr.host}:${addr.port}`)?.result;
     const profile = unit && profileForModel(unit.model);
     if (!profile) continue;
     found.push({
       id: netId(addr),
-      name: `${unit.model} ${addr.host}`,
+      name: `${unit.model} ${addr.host}${unit.serial ? ` (S/N ${unit.serial})` : ''}`,
       product: profile.product,
       transport: { kind: 'tcp', host: addr.host, port: addr.port },
       config: { host: addr.host, port: addr.port },
@@ -210,6 +316,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
   let warningTimer = null;
   let identity = null;
   let polling = true;
+  let connectedKey = null;
 
   const adapter = {
     onState: null,
@@ -230,6 +337,7 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
 
     async close() {
       closed = true;
+      if (connectedKey) connectedHosts.delete(connectedKey);
       clearTimeout(reconnectTimer);
       clearTimeout(warningTimer);
       unit?.close();
@@ -284,6 +392,8 @@ export function createMonitoringAdapter(device, pluginConfig = {}) {
       return;
     }
     unit = d;
+    connectedKey = `${addr.host}:${addr.port}`;
+    connectedHosts.add(connectedKey);
     polling = true;
     attempt = 0;
     offlineSince = null;
