@@ -19,7 +19,8 @@ export function defaultState() {
       panelLock: false,
       dhcp: false,
       groupCounter: 1,
-      scanCounter: 255,
+      // an M2Ra has sent this unit a scan by IR
+      scanCounter: 3,
       tone: { on: false, frequencyHz: 1000, level: 26 },
       backlight: 3,
       ip: '192.0.2.41',
@@ -45,7 +46,7 @@ export function defaultState() {
         inputType: 1,
         power: 2,
         rolloff: 3,
-        rx: { panelLock: false, useTxName: true, balance: 0, boostCorner: 1, boostGain: 1, preGain: 0, limiter: 3, battery: 1, backlight: 1, meterMode: 0, name: 'DIRECTOR', type: 2, block: 'A1' },
+        rx: { panelLock: false, useTxName: true, balance: 0, boostCorner: 1, boostGain: 1, preGain: 0, limiter: 3, battery: 1, backlight: 1, meterMode: 0, name: 'DIRECTOR', type: 4, block: 'A1' },
       },
       {
         name: 'PRODUCER',
@@ -67,8 +68,8 @@ export function defaultState() {
       },
     ],
     groups: [
-      { name: 'U', frequencies: [470_100, 480_000] },
-      { name: 'V', frequencies: [] },
+      { name: 'IFB', frequencies: [470_100, 480_000, 488_350, 496_725, 505_100, 512_475, 521_000, 529_900] },
+      { name: 'V', frequencies: [474_300, 483_950] },
       { name: 'W', frequencies: [] },
       { name: 'X', frequencies: [] },
     ],
@@ -189,8 +190,37 @@ export class FakeIfbt2 extends FakeLecnet {
     });
   }
 
+  /** The scan a receiver sent: a noise floor and a carrier at each channel's frequency, plus a few strangers. */
+  receivedScan() {
+    const { startKhz, stepKhz, points } = ifbt2.IR_SCAN;
+    const carriers = [...this.state.channels.map((c) => c.frequencyKhz), 501_200, 523_750];
+    return Array.from({ length: points }, (_, i) => {
+      const khz = startKhz + i * stepKhz;
+      let dbm = -101 + Math.random() * 4;
+      for (const c of carriers) {
+        const off = Math.abs(khz - c);
+        if (off <= 300) dbm = Math.max(dbm, -58 - off / 20);
+      }
+      return Math.max(0, Math.min(255, Math.round((dbm + 107) * 4)));
+    });
+  }
+
   answer(line) {
     let m;
+    if ((m = PAGE_RE.exec(line)) && m[1].toLowerCase() === ifbt2.IR_SCAN.command) {
+      const [offset, count] = String(m[2] ?? '').split(',').map(Number);
+      if (!(offset >= 0 && count > 0 && count <= ifbt2.IR_SCAN.page && offset + count <= ifbt2.IR_SCAN.points)) return 'ERROR';
+      this.scanLevels ??= this.receivedScan();
+      return `OK $${Buffer.from(this.scanLevels.slice(offset, offset + count)).toString('hex').toUpperCase()}`;
+    }
+    if (/^irok\?$/i.test(line)) {
+      // a transfer reports busy (255) once, then its outcome: 0 failed, 1 succeeded
+      if (this.irPending == null) return 'OK 1';
+      if (this.irPending.busy-- > 0) return 'OK 255';
+      const ok = this.irPending.ok;
+      this.irPending = null;
+      return `OK ${ok ? 1 : 0}`;
+    }
     if ((m = PAGE_RE.exec(line))) {
       const page = this.refusedPages.has(m[1].toLowerCase()) ? null : buildPage(m[1].toLowerCase(), this.state);
       return page == null ? 'ERROR' : `OK $${page}`;
@@ -229,15 +259,81 @@ export class FakeIfbt2 extends FakeLecnet {
     if (all) {
       const values = parseList(raw);
       if (values.length !== s.channels.length) return false;
+      if (name === 'txaltblock') {
+        if (values.some((v) => !bool(v))) return false;
+        values.forEach((v, i) => (s.channels[i].secondPilotBlock = num(v) === 1));
+        return true;
+      }
       if (name !== 'txgrptun') return false;
       if (values.some((v) => !(num(v) >= 0 && num(v) <= 4))) return false;
       values.forEach((v, i) => (s.channels[i].groupTuning = num(v)));
       return true;
     }
+    // user groups: usrgrpname(g)="..", usrgrpfreq(g)=$<32 x u16 BE, 25 kHz units, FFFF empty>
+    if (name === 'usrgrpname' || name === 'usrgrpfreq') {
+      const g = s.groups[Number(index) - 1];
+      if (!g) return false;
+      if (name === 'usrgrpname') {
+        const v = unquote(raw);
+        if (v.length > ifbt2.UG_NAME_BYTES) return false;
+        g.name = v;
+      } else {
+        const hex = String(raw).trim().replace(/^\$/, '');
+        if (!/^[0-9A-F]{128}$/i.test(hex)) return false;
+        const b = Buffer.from(hex, 'hex');
+        g.frequencies = [];
+        for (let k = 0; k < ifbt2.UG_SLOTS; k++) {
+          const v = b.readUInt16BE(k * 2);
+          if (v !== 0xffff) g.frequencies.push(v * ifbt2.UG_STEP_KHZ);
+        }
+      }
+      s.frame.groupCounter++;
+      return true;
+    }
+    // IR transfers: rxir(ch)=0 send freq, 1 send all, 2 get freq, 3 get all. `irFails` makes the next fail.
+    if (name === 'rxir') {
+      const c = s.channels[Number(index) - 1];
+      if (!c || !(num(raw) >= 0 && num(raw) <= 3)) return false;
+      const fails = !!this.irFails;
+      this.irFails = false;
+      this.irPending = { busy: 1, ok: !fails };
+      if (num(raw) === 3 && !fails) c.rx.name = 'FROM RX';
+      return true;
+    }
     const ch = s.channels[Number(index) - 1];
     if (!ch) return false;
     const v = unquote(raw);
+    const rxField = {
+      rxusetxname: ['useTxName', (x) => bool(x), (x) => num(x) === 1],
+      rxfplock: ['panelLock', (x) => bool(x), (x) => num(x) === 1],
+      rxafbal: ['balance', (x) => num(x) >= -100 && num(x) <= 100, num],
+      rxafbstfreq: ['boostCorner', (x) => num(x) >= 0 && num(x) <= 1, num],
+      rxafbstgain: ['boostGain', (x) => num(x) >= 0 && num(x) <= 3, num],
+      rxpregain: ['preGain', (x) => num(x) >= 0 && num(x) <= 4, num],
+      rxaflim: ['limiter', (x) => num(x) >= -1 && num(x) <= 6, num],
+      rxbatttype: ['battery', (x) => bool(x), num],
+      rxlcdbltime: ['backlight', (x) => num(x) >= 0 && num(x) <= 2, num],
+      rxmetmode: ['meterMode', (x) => bool(x), num],
+    }[name];
+    if (rxField) {
+      const [field, ok, put] = rxField;
+      if (!ok(v)) return false;
+      ch.rx[field] = put(v);
+      return true;
+    }
     switch (name) {
+      case 'rxname':
+        if (v.length > ifbt2.NAME_BYTES) return false;
+        ch.rx.name = v;
+        return true;
+      case 'rxtype':
+        if (!ifbt2.receiverTypesFor(s.band).includes(num(v))) return false;
+        ch.rx.type = num(v);
+        return true;
+      case 'rxblock':
+        if (!ifbt2.receiverBlocksFor(s.band, ch.rx.type).includes(v)) return false;
+        ch.rx.block = v;
+        return true;
       case 'txrfname':
         if (v.length > ifbt2.NAME_BYTES) return false;
         ch.name = v;
@@ -291,6 +387,14 @@ export class FakeIfbt2 extends FakeLecnet {
       case 'desc':
         if (v.length > ifbt2.DESC_BYTES) return false;
         f.description = v;
+        return true;
+      case 'fplock':
+        if (num(v) !== 0 && num(v) !== 1) return false;
+        f.panelLock = num(v) === 1;
+        return true;
+      case 'fplcdbl':
+        if (!(num(v) >= 0 && num(v) <= 3)) return false;
+        f.backlight = num(v);
         return true;
       case 'tone':
         if (num(v) !== 0 && num(v) !== 1) return false;

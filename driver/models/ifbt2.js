@@ -142,6 +142,85 @@ export const RX_OTHER = 6;
 export const isNarrowband = (rxType) => rxType === 0 || rxType === 1;
 export const RX_BATTERY = Object.freeze(['Alkaline', 'Lithium']);
 
+/** The receiver types a band offers, as indexes into RECEIVER_TYPES (M2R and M2RA only on A1 and B1; no IFBR1A/E01 on 941). */
+export function receiverTypesFor(band) {
+  const types = [0];
+  if (band !== '941') types.push(1);
+  types.push(2, 3);
+  if (band === 'A1' || band === 'B1') types.push(4, 5);
+  types.push(RX_OTHER);
+  return types;
+}
+
+/** The receiver blocks a band offers a receiver type. */
+export function receiverBlocksFor(band, type) {
+  if (band === 'VHF') return ['VHF'];
+  const narrow = { A1: ['470', '19', '20'], B1: ['21', '22', '23'], C1: ['24', '25', '26'] };
+  const wide = { A1: ['470', '19', '20'], B1: ['21', '22', '23', '606'], C1: ['24', '25', '26', '606'] };
+  switch (type) {
+    case 0:
+      return band === '941' ? ['944'] : narrow[band] ?? [];
+    case 1:
+      return wide[band] ?? [];
+    case 2:
+    case 3:
+    case 4:
+    case 5:
+      return [band];
+    default:
+      return band === '941' ? ['941'] : wide[band] ?? [];
+  }
+}
+
+/** Receiver settings the unit sends an M2R or M2RA by IR ("Send all"); IFB receivers take none of them. */
+export const RX_SETTINGS_TYPES = Object.freeze([4, 5]);
+export const RX_BOOST_CORNER = Object.freeze(['5 kHz', '7 kHz']);
+export const RX_BOOST_GAIN = Object.freeze(['+0 dB', '+3 dB', '+6 dB', '+9 dB']);
+/** Pre-gain 0..4 = 0..+12 dB; limiter -1 = off, 0..6 = 0..-18 dBFS. */
+export const RX_PRE_GAIN = Object.freeze(['+0 dB', '+3 dB', '+6 dB', '+9 dB', '+12 dB']);
+export const RX_LIMITER = Object.freeze(['Off', '0 dBFS', '-3 dBFS', '-6 dBFS', '-9 dBFS', '-12 dBFS', '-15 dBFS', '-18 dBFS']);
+export const RX_METER = Object.freeze(['Pre-mix', 'Post-mix']);
+export const RX_BACKLIGHT = Object.freeze(['Always on', '30 seconds', '5 minutes']);
+export const RX_COMMANDS = Object.freeze({
+  name: 'rxname',
+  useTxName: 'rxusetxname',
+  panelLock: 'rxfplock',
+  balance: 'rxafbal',
+  boostCorner: 'rxafbstfreq',
+  boostGain: 'rxafbstgain',
+  preGain: 'rxpregain',
+  limiter: 'rxaflim',
+  battery: 'rxbatttype',
+  backlight: 'rxlcdbltime',
+  meterMode: 'rxmetmode',
+  type: 'rxtype',
+  block: 'rxblock',
+});
+
+/** IR transfers with a channel's receiver: `rxir(ch)=n`. Frequencies go to an IFBR1C, M2R, M2RA or other receiver; settings to an M2R or M2RA. */
+export const IR_ACTIONS = Object.freeze({ 'Send frequency': 0, 'Send all': 1, 'Get frequency': 2, 'Get all': 3 });
+export const irActionsFor = (rxType) => (RX_SETTINGS_TYPES.includes(rxType) ? Object.keys(IR_ACTIONS) : [3, RX_OTHER].includes(rxType) ? ['Send frequency', 'Get frequency'] : []);
+
+/** Front panel LCD brightness, `fplcdbl=n`. */
+export const LCD_BRIGHTNESS = Object.freeze(['25%', '50%', '75%', '100%']);
+
+/** User groups: up to 32 frequencies each, written in 25 kHz units, big-endian, FFFF for an empty slot. */
+export const UG_NAME_MAX = UG_NAME_BYTES;
+export const groupWire = (khzList) => {
+  const out = Buffer.alloc(UG_SLOTS * 2, 0xff);
+  khzList.slice(0, UG_SLOTS).forEach((khz, i) => out.writeUInt16BE(khz / UG_STEP_KHZ, i * 2));
+  return out.toString('hex').toUpperCase();
+};
+
+/**
+ * A scan an M2R or M2RA sent the unit by IR: the page's scan counter changes
+ * when one arrives (255 = none). Read with `scandata(offset,count)? $` in
+ * pages of up to 499 points over A1B1, 100 kHz apart from 469.1 MHz.
+ * dBm = byte / 4 - 107.
+ */
+export const IR_SCAN = Object.freeze({ command: 'scandata', startKhz: 469_100, stepKhz: 100, points: 1463, page: 499 });
+export const scanLevelDbm = (byte) => byte / 4 - 107;
+
 /** Transmitter bands the unit reports to `band ?`. Anything else is A1. */
 export const BANDS = Object.freeze(['VHF', 'A1', 'B1', 'C1', '941']);
 export const normalizeBand = (text) => {
@@ -315,11 +394,14 @@ export const CHANNEL_COMMANDS = Object.freeze({
 /** Settings the unit takes only for both channels at once, `name(*)={a,b}`. */
 export const ARRAY_COMMANDS = Object.freeze({
   groupTuning: 'txgrptun',
+  secondPilotBlock: 'txaltblock',
 });
 
 /** Unit-wide settings, `name=value`. */
 export const DEVICE_COMMANDS = Object.freeze({
   description: 'desc',
+  panelLock: 'fplock',
+  lcdBrightness: 'fplcdbl',
   tone: 'tone',
   toneFrequency: 'tonefreq',
   toneLevel: 'tonelvl',

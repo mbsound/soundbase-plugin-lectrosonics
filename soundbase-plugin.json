@@ -727,7 +727,8 @@
         "meters": true,
         "name": true,
         "frequency": true,
-        "mute": true
+        "mute": true,
+        "spectrumAnalyzer": true
       },
       "traits": {
         "isTransmitter": true,
@@ -828,6 +829,17 @@
             "label": "Group",
             "format": "text",
             "region": "detail"
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.groupChannel",
+            "label": "Group entry",
+            "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.groupChannel",
+              "notEquals": ""
+            }
           },
           {
             "type": "value",
@@ -2563,6 +2575,56 @@
     },
     {
       "key": "x.lectrosonics.receiverPanelLock",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverOwnName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverUseTxName",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverBalance",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverHfCorner",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverHfGain",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverPreGain",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverLimiter",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverMeterMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.receiverBacklight",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.secondPilotBlock",
       "scope": "channel",
       "op": "merge"
     },

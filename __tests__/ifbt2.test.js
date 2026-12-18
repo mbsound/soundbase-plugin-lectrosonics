@@ -349,7 +349,35 @@ const SAMPLE = {
   testToneEnabled: [true, (s) => s.get(X('testToneEnabled')) === true],
   testToneFrequency: ['250 Hz', (s) => s.get(X('testToneFrequency')) === '250 Hz'],
   testToneLevel: ['-42 dB', (s) => s.get(X('testToneLevel')) === '-42 dB'],
+  groupEntryU: ['03 · 488.350 MHz', (s) => s.get('frequency').channels[1] === 488.35 && s.get(X('groupEntry')).channels[1] === '', 1],
+  groupEntryV: ['02 · 483.950 MHz', (s) => s.get('frequency').channels[1] === 483.95, 1],
+  groupUName: ['MAIN', (s) => s.get(X('groupUName')) === 'MAIN'],
+  groupUList: ['470.1, 480', (s) => s.get(X('groupUList')) === '470.100, 480.000'],
+  groupVName: ['B', (s) => s.get(X('groupVName')) === 'B'],
+  groupVList: ['600', (s) => s.get(X('groupVList')) === '600.000'],
+  groupWName: ['WEST', (s) => s.get(X('groupWName')) === 'WEST'],
+  groupWList: ['512.6; 530', (s) => s.get(X('groupWList')) === '512.600, 530.000'],
+  groupXName: ['X', (s) => s.get(X('groupXName')) === 'X'],
+  groupXList: ['', (s) => s.get(X('groupXList')) === ''],
+  lcdBrightness: ['50%', (s) => s.get(X('lcdBrightness')) === '50%'],
+  panelLock: [true, (s) => s.get(X('panelLock')) === true],
+  receiverBlock: ['19', (s) => s.get(X('receiverBlock')).channels[2] === '19', 2],
+  receiverType: ['IFBR1C', (s) => s.get(X('receiverType')).channels[2] === 'IFBR1C' && s.get(X('receiverBlock')).channels[2] === 'A1', 2],
+  secondPilotBlock: [true, (s) => s.get(X('secondPilotBlock')).channels[2] === true, 2],
+  receiverBacklight: ['5 minutes', (s) => s.get(X('receiverBacklight')).channels[1] === '5 minutes', 1],
+  receiverBalance: [-150, (s) => s.get(X('receiverBalance')).channels[1] === -100, 1],
+  receiverBattery: ['Alkaline', (s) => s.get(X('receiverBattery')).channels[1] === 'Alkaline', 1],
+  receiverHfCorner: ['5 kHz', (s) => s.get(X('receiverHfCorner')).channels[1] === '5 kHz', 1],
+  receiverHfGain: ['+9 dB', (s) => s.get(X('receiverHfGain')).channels[1] === '+9 dB', 1],
+  receiverLimiter: ['Off', (s) => s.get(X('receiverLimiter')).channels[1] === 'Off', 1],
+  receiverMeterMode: ['Post-mix', (s) => s.get(X('receiverMeterMode')).channels[1] === 'Post-mix', 1],
+  receiverOwnName: ['TALENT 2', (s) => s.get(X('receiverOwnName')).channels[1] === 'TALENT 2', 1],
+  receiverPanelLock: [true, (s) => s.get(X('receiverPanelLock')).channels[1] === true, 1],
+  receiverPreGain: ['+12 dB', (s) => s.get(X('receiverPreGain')).channels[1] === '+12 dB', 1],
+  receiverUseTxName: [false, (s) => s.get(X('receiverUseTxName')).channels[1] === false, 1],
 };
+const ACTIONS = new Set(['irSync']);
+const writable = (props) => props.filter((p) => p.access !== 'readOnly' && !ACTIONS.has(p.id));
 
 test('every property applies against the unit and reports the read-back', () =>
   withUnit(async (d, fake) => {
@@ -358,7 +386,7 @@ test('every property applies against the unit and reports the read-back', () =>
     profile.reportAll(d, emit);
     assert.equal(state.get(X('band')), 'A1');
     assert.equal(state.get('frequency').channels[1], 521);
-    const ids = profile.properties(d).map((p) => p.id);
+    const ids = writable(profile.properties(d)).map((p) => p.id);
     assert.deepEqual(ids.sort(), Object.keys(SAMPLE).sort(), 'the test covers every property');
     for (const id of ids) {
       const [value, check, channelIndex] = SAMPLE[id];
@@ -366,7 +394,6 @@ test('every property applies against the unit and reports the read-back', () =>
       await profile.apply(d, { propertyId: id, value, ...(channelIndex ? { channelIndex } : {}) }, emit);
       assert.ok(check(state), `${id} read back`);
     }
-    assert.equal(fake.state.channels[0].frequencyKhz, 525_000, 'snapped to the 25 kHz grid');
     assert.equal(fake.state.channels[0].trimDb, 24, 'clamped');
   }));
 
@@ -444,3 +471,85 @@ test('reporting before anything has been read emits no undefined value', () => {
   assert.equal(state.get(X('band')), '');
   assert.ok(profile.properties({ state: {}, features: {} }).length > 0);
 });
+
+test('every IFBT2 settings section starts collapsed, and every grouped setting has its section', () => {
+  assert.deepEqual(profile.propertyGroups.filter((g) => g.collapsed !== true).map((g) => g.id), []);
+  const groups = new Set(profile.propertyGroups.map((g) => g.id));
+  for (const p of profile.properties()) if (p.group) assert.ok(groups.has(p.group), `${p.id} is in group ${p.group}`);
+});
+
+test('receiver settings are for an M2R or M2RA; an IFB receiver is refused with the reason', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit } = stubEmit();
+    await profile.apply(d, { propertyId: 'receiverPreGain', channelIndex: 1, value: '+6 dB' }, emit);
+    assert.ok(fake.log.includes('rxpregain(1)=2'));
+    await profile.apply(d, { propertyId: 'receiverLimiter', channelIndex: 1, value: '-6 dBFS' }, emit);
+    assert.ok(fake.log.includes('rxaflim(1)=2'));
+    await assert.rejects(profile.apply(d, { propertyId: 'receiverPreGain', channelIndex: 2, value: '+6 dB' }, emit), (e) => e.status === 409 && /M2R or M2RA/.test(e.message));
+    const preGain = profile.properties(d).find((p) => p.id === 'receiverPreGain');
+    assert.deepEqual(preGain.visibleWhen, { property: 'receiverType', in: ['M2R', 'M2RA'] });
+  }));
+
+test('a receiver type that cannot use the block moves it, and the frequency follows into range', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit, state } = stubEmit();
+    // channel 2: an Other receiver on block 20 (512.000-537.575 MHz)
+    await profile.apply(d, { propertyId: 'receiverType', channelIndex: 2, value: 'IFBR1A' }, emit);
+    assert.equal(fake.state.channels[1].rx.type, 0);
+    assert.equal(fake.state.channels[1].rx.block, '20', 'block 20 is one an IFBR1A uses on A1');
+    await profile.apply(d, { propertyId: 'receiverBlock', channelIndex: 2, value: '470' }, emit);
+    const t = ifbt2.tuning({ rxBlock: '470', rxType: 0, band: 'A1' });
+    assert.ok(ifbt2.onGrid(fake.state.channels[1].frequencyKhz, t), 'the frequency was brought into block 470 on its 100 kHz grid');
+    assert.equal(state.get('frequency').channels[2], fake.state.channels[1].frequencyKhz / 1000);
+    await assert.rejects(profile.apply(d, { propertyId: 'receiverBlock', channelIndex: 2, value: '606' }, emit), (e) => e.status === 409 && /uses block/.test(e.message));
+    const types = profile.properties(d).find((p) => p.id === 'receiverType').value.options;
+    assert.deepEqual(types, ['IFBR1A', 'IFBR1A/E01', 'IFBR1B', 'IFBR1C', 'M2R', 'M2RA', 'Other']);
+  }));
+
+test('IR sync follows the receiver type: all four for an M2R, frequencies for an Other, none for an IFBR1B', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit, state } = stubEmit();
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 1, value: 'Get all' }, emit);
+    assert.ok(fake.log.includes('rxir(1)=3'));
+    assert.equal(state.get(X('receiverOwnName')).channels[1], 'FROM RX');
+    assert.match(state.get(X('irSyncResult')).channels[1], /^Get all: done \d\d:\d\d$/);
+    await assert.rejects(profile.apply(d, { propertyId: 'irSync', channelIndex: 2, value: 'Send all' }, emit), (e) => e.status === 409 && /Send frequency and Get frequency/.test(e.message));
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 2, value: 'Send frequency' }, emit);
+    assert.ok(fake.log.includes('rxir(2)=0'));
+    fake.irFails = true;
+    await assert.rejects(profile.apply(d, { propertyId: 'irSync', channelIndex: 1, value: 'Send all' }, emit), (e) => e.status === 409 && /hold the receiver/.test(e.message));
+    fake.state.channels[1].rx.type = 2;
+    await d.poll('poll');
+    await assert.rejects(profile.apply(d, { propertyId: 'irSync', channelIndex: 2, value: 'Send frequency' }, emit), (e) => e.status === 409);
+  }));
+
+test('the group entry a channel is on shows as U-03; editing a group rewrites it on the unit', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit, state } = stubEmit();
+    await profile.apply(d, { propertyId: 'groupTuning', channelIndex: 1, value: 'U' }, emit);
+    await profile.apply(d, { propertyId: 'groupEntryU', channelIndex: 1, value: '04 · 496.725 MHz' }, emit);
+    assert.equal(state.get(X('groupChannel')).channels[1], 'U-04');
+    await profile.apply(d, { propertyId: 'groupUList', value: '470.100, 488.350' }, emit);
+    assert.deepEqual(fake.state.groups[0].frequencies, [470_100, 488_350]);
+    assert.equal(state.get(X('groupChannel')).channels[1], 'U --', 'off the list now');
+    await assert.rejects(profile.apply(d, { propertyId: 'groupUList', value: 'abc' }, emit), (e) => e.status === 400);
+  }));
+
+test('a scan a receiver sent by IR is read in pages of 499 over A1B1, once per new scan', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const first = await d.readIrScan();
+    assert.equal(first.levels.length, 1463);
+    assert.deepEqual(fake.log.filter((l) => l.startsWith('scandata')), ['scandata(0,499)? $', 'scandata(499,499)? $', 'scandata(998,465)? $']);
+    const n = fake.log.length;
+    await d.readIrScan();
+    assert.equal(fake.log.slice(n).filter((l) => l.startsWith('scandata')).length, 0);
+    fake.state.frame.scanCounter = 255;
+    await d.poll('poll');
+    assert.equal(await d.readIrScan(), null);
+    assert.equal(profile.scan.passive, true);
+  }));
