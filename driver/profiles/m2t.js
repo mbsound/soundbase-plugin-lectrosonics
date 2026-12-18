@@ -8,6 +8,9 @@
 
 import { HttpError } from '@soundbase/plugin-shell';
 import * as m2t from '../models/m2t.js';
+import * as flex from '../models/flexlist.js';
+import { getList, setList } from '../flexlist-store.js';
+import { UNQUOTABLE } from '../lecnet/reply.js';
 import { M2tDevice } from '../models/m2t-device.js';
 import { FakeM2t } from '../fake/fake-m2t.js';
 import {
@@ -58,7 +61,40 @@ const BELTPACK = Object.freeze({
 });
 const BELTPACK_KEYS = [...Object.keys(BELTPACK), 'beltpackVolume1', 'beltpackVolume2'];
 const CHANNEL_KEYS = ['mode', 'rfEnabled', 'rfPower', 'pllLocked', 'audioClip', 'input1Label', 'input2Label', 'irSync', 'irSyncResult', ...INPUT_KEYS, ...BELTPACK_KEYS];
-const DEVICE_KEYS = ['rfBand', 'keyPolicy', 'keyStatus', 'keyAction', 'keyResult', 'lcdBrightness', 'dhcp', 'netmask', 'gateway', 'tcpPort', 'irScanStatus'];
+/** FlexList entry fields: property id -> the entry field, how it is shown, and how a value is taken. */
+const FLEX_FIELDS = Object.freeze({
+  flexName: { field: 'name', show: (e) => e.name, take: (v) => v.text() },
+  flexFrequency: { field: 'frequencyKhz', show: (e) => (e.frequencyKhz ? e.frequencyKhz / 1000 : null), take: (v) => flex.snapKhz(v.num() * 1000) },
+  flexCompat: { field: 'compat', show: (e) => flex.COMPAT_LABELS.find((l) => flex.COMPAT[l] === e.compat) ?? e.compat, take: (v) => flex.COMPAT[flex.COMPAT_LABELS[v.option(flex.COMPAT_LABELS)]] },
+  flexMixMode: { field: 'mixMode', show: (e) => flex.MIX_MODES[e.mixMode], take: (v) => v.option(flex.MIX_MODES) },
+  flexPreGain: { field: 'preGain', show: (e) => flex.PRE_GAINS[e.preGain + 2], take: (v) => v.option(flex.PRE_GAINS) - 2 },
+  flexLimiter: { field: 'limiter', show: (e) => flex.LIMITERS[e.limiter + 1], take: (v) => v.option(flex.LIMITERS) - 1 },
+  flexHfCorner: { field: 'hfCorner', show: (e) => flex.HF_CORNERS[e.hfCorner], take: (v) => v.option(flex.HF_CORNERS) },
+  flexHfGain: { field: 'hfGain', show: (e) => flex.HF_GAINS[e.hfGain], take: (v) => v.option(flex.HF_GAINS) },
+  flexBalance: { field: 'balance', show: (e) => e.balance, take: (v) => clamp(Math.round(v.num()), -100, 100) },
+  flexWidth: { field: 'width', show: (e) => e.width, take: (v) => clamp(Math.round(v.num()), 0, 100) },
+  flexMeterMode: { field: 'meterMode', show: (e) => flex.METER_MODES[e.meterMode], take: (v) => v.option(flex.METER_MODES) },
+  flexTaper: { field: 'taperLinear', show: (e) => flex.TAPERS[e.taperLinear ? 1 : 0], take: (v) => v.option(flex.TAPERS) === 1 },
+});
+const FLEX_ACTIONS = ['—', "Add this M2T's channels", 'Remove this entry', 'Clear the list', 'Send to the beltpack at the IR port'];
+const DEVICE_KEYS = ['rfBand', 'keyPolicy', 'keyStatus', 'keyAction', 'keyResult', 'lcdBrightness', 'dhcp', 'netmask', 'gateway', 'tcpPort', 'irScanStatus',
+  'flexSlot', 'flexEntryStatus', 'flexAction', 'flexSummary', 'flexResult', ...Object.keys(FLEX_FIELDS)];
+
+/** Which unit a FlexList belongs to: its serial number, else its address. */
+const unitKey = (d) => (d.identity?.serial ? `serial:${d.identity.serial}` : `host:${d.host}:${d.port}`);
+const slotOf = (d) => d.flexSlot ?? 1;
+
+/** Report the FlexList: the selected entry's fields, where it stands, and the whole list. */
+export function reportFlex(emit, d) {
+  const list = getList(unitKey(d));
+  const slot = Math.min(slotOf(d), list.length + 1, flex.LIMIT);
+  d.flexSlot = slot;
+  const e = list[slot - 1] ?? flex.normalize();
+  emit(X('flexSlot'), slot);
+  for (const [id, spec] of Object.entries(FLEX_FIELDS)) emit(X(id), spec.show(e));
+  emit(X('flexEntryStatus'), slot <= list.length ? `Entry ${slot} of ${list.length}${flex.isComplete(e) ? '' : ': needs a name and a frequency'}` : `New entry ${slot}: give it a name and a frequency`);
+  emit(X('flexSummary'), `${list.length} of ${flex.LIMIT}: ${flex.summary(list)}`);
+}
 
 const READY = '—';
 const KEY_ACTIONS = [READY, 'Create key', 'Wipe key'];
@@ -210,6 +246,94 @@ const inputProps = (n) =>
 
 const INPUT_PROP = /^input([12])(Name|Mute|Type|Level|Trim|Phase)$/;
 
+function flexProps() {
+  const at = { group: 'flexlist' };
+  const dev = (id, label, value) => devProp(id, label, value, X(id), at);
+  const ro = (id, label, type) => ({ ...readOnly(id, label, X(id), { type }), scope: 'device', ...at });
+  return [
+    ro('flexSummary', 'List', 'string'),
+    dev('flexAction', 'List action', { type: 'enum', options: FLEX_ACTIONS }),
+    ro('flexResult', 'Last list action', 'string'),
+    dev('flexSlot', 'Entry', { type: 'number', min: 1, max: flex.LIMIT, step: 1 }),
+    ro('flexEntryStatus', 'This entry', 'string'),
+    dev('flexName', 'Name', { type: 'string', maxLength: flex.NAME_BYTES }),
+    dev('flexFrequency', 'Frequency', { type: 'number', min: flex.FREQ.minKhz / 1000, max: flex.FREQ.maxKhz / 1000, step: flex.FREQ.stepKhz / 1000, unit: 'MHz' }),
+    dev('flexCompat', 'Compatibility mode', { type: 'enum', options: [...flex.COMPAT_LABELS] }),
+    dev('flexMixMode', 'Mix mode', { type: 'enum', options: [...flex.MIX_MODES] }),
+    dev('flexPreGain', 'Pre-gain', { type: 'enum', options: [...flex.PRE_GAINS] }),
+    dev('flexLimiter', 'Limiter threshold', { type: 'enum', options: [...flex.LIMITERS] }),
+    dev('flexHfCorner', 'HF boost corner', { type: 'enum', options: [...flex.HF_CORNERS] }),
+    dev('flexHfGain', 'HF boost', { type: 'enum', options: [...flex.HF_GAINS] }),
+    dev('flexBalance', 'Balance', { type: 'number', min: -100, max: 100, step: 1 }),
+    dev('flexWidth', 'Stereo width', { type: 'number', min: 0, max: 100, step: 1, unit: '%' }),
+    dev('flexMeterMode', 'Meter', { type: 'enum', options: [...flex.METER_MODES] }),
+    dev('flexTaper', 'Volume taper', { type: 'enum', options: [...flex.TAPERS] }),
+  ];
+}
+
+/** Change the FlexList: the selected entry's fields, the selection, or the list as a whole. */
+async function applyFlex(d, id, v, emit) {
+  const key = unitKey(d);
+  const list = getList(key);
+  const slot = Math.min(slotOf(d), list.length + 1, flex.LIMIT);
+  const done = (msg) => {
+    emit(X('flexAction'), READY);
+    emit(X('flexResult'), `${msg} ${clockTime()}`);
+  };
+  if (id === 'flexSlot') {
+    const want = Math.round(v.num());
+    d.flexSlot = clamp(want, 1, Math.min(list.length + 1, flex.LIMIT));
+    return reportFlex(emit, d);
+  }
+  const spec = FLEX_FIELDS[id];
+  if (spec) {
+    if (slot > list.length && list.length >= flex.LIMIT) throw new HttpError(409, 'list_full', `a FlexList holds at most ${flex.LIMIT} entries`);
+    const value = spec.take(v);
+    if (spec.field === 'name') {
+      if (UNQUOTABLE.test(value)) throw new HttpError(400, 'bad_request', 'a FlexList name cannot contain quotes or backslashes');
+      if (list.some((e, i) => i !== slot - 1 && e.name === value.slice(0, flex.NAME_BYTES))) throw new HttpError(409, 'duplicate_name', `entry names must differ; "${value}" is already in the list`);
+    }
+    const entry = { ...(list[slot - 1] ?? flex.normalize()), [spec.field]: value };
+    list[slot - 1] = flex.normalize(entry);
+    setList(key, list);
+    return reportFlex(emit, d);
+  }
+  // flexAction
+  const action = FLEX_ACTIONS[v.option(FLEX_ACTIONS)];
+  switch (action) {
+    case READY:
+      return undefined;
+    case "Add this M2T's channels": {
+      const add = flex.fromChannels(d.state.channels ?? [], d.state.beltpacks ?? []).filter((e) => !list.some((x) => x.name === e.name));
+      if (list.length + add.length > flex.LIMIT) throw new HttpError(409, 'list_full', `a FlexList holds at most ${flex.LIMIT} entries; ${list.length} are in it`);
+      setList(key, [...list, ...add]);
+      done(`Added ${add.length} ${add.length === 1 ? 'entry' : 'entries'}:`);
+      return reportFlex(emit, d);
+    }
+    case 'Remove this entry': {
+      if (slot > list.length) throw new HttpError(409, 'not_offered', `entry ${slot} is not in the list yet`);
+      list.splice(slot - 1, 1);
+      setList(key, list);
+      done(`Removed entry ${slot}:`);
+      return reportFlex(emit, d);
+    }
+    case 'Clear the list':
+      setList(key, []);
+      d.flexSlot = 1;
+      done('Cleared:');
+      return reportFlex(emit, d);
+    default: {
+      if (!list.length) throw new HttpError(409, 'not_offered', 'the FlexList is empty: add entries first');
+      const missing = list.findIndex((e) => !flex.isComplete(e));
+      if (missing >= 0) throw new HttpError(409, 'not_offered', `entry ${missing + 1} needs a name and a frequency before the list can be sent`);
+      const ok = await d.sendFlexList(list);
+      done(`Sent ${list.length} ${list.length === 1 ? 'entry' : 'entries'}: ${ok ? 'done' : 'failed'}`);
+      if (!ok) throw new HttpError(409, 'ir_failed', 'the FlexList did not reach the beltpack: put the beltpack in Sync Flex mode, hold its IR port close to the M2T\'s and send again');
+      return undefined;
+    }
+  }
+}
+
 /** The beltpack settings a unit offers: an M2T-X lacks the volume and earpiece ones; older firmware lacks some values. */
 function beltpackProps(d) {
   const r = d?.readable;
@@ -285,16 +409,20 @@ export default {
     emit(X('irSyncResult'), perChannel(Array.from({ length: m2t.CHANNELS }), () => ''));
     emit(X('keyAction'), READY);
     emit(X('keyResult'), '');
+    reportFlex(emit, d);
+    emit(X('flexAction'), READY);
+    emit(X('flexResult'), '');
   },
 
   propertyGroups: [
     { id: 'transmitter', label: 'Transmitter', collapsed: true },
-    { id: 'input1', label: 'First input (A1 on channel 1, B1 on channel 2)', collapsed: true },
-    { id: 'input2', label: 'Second input (A2 on channel 1, B2 on channel 2)', collapsed: true },
+    { id: 'input1', label: 'First input', collapsed: true },
+    { id: 'input2', label: 'Second input', collapsed: true },
     { id: 'irSync', label: 'IR sync', collapsed: true },
     { id: 'beltpack', label: 'Beltpack settings (sent with IR Send all)', collapsed: true },
     { id: 'frontPanel', label: 'Front panel', collapsed: true },
     { id: 'encryption', label: 'Encryption', collapsed: true },
+    { id: 'flexlist', label: 'FlexList', collapsed: true },
     { id: 'network', label: 'Network', collapsed: true },
   ],
 
@@ -329,6 +457,8 @@ export default {
             { ...readOnly('keyResult', 'Last key action', X('keyResult'), { type: 'string' }), scope: 'device', group: 'encryption' },
           ]
         : []),
+      // FlexList: edited entry by entry, kept by the plugin, sent to a beltpack by IR
+      ...flexProps(),
       // network: shown, not changed here
       { ...readOnly('dhcp', 'DHCP', X('dhcp'), { type: 'boolean' }), scope: 'device', group: 'network' },
       { ...readOnly('ipAddress', 'IP address', X('ipAddress'), { type: 'string', format: 'ipv4' }), scope: 'device', group: 'network' },
@@ -364,6 +494,7 @@ export default {
           throw v.unknown();
       }
     }
+    if (id === 'flexSlot' || id === 'flexAction' || FLEX_FIELDS[id]) return applyFlex(d, id, v, emit);
     const bp = BELTPACK[id];
     if (bp) {
       const ch = v.channel();

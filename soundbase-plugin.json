@@ -2442,6 +2442,91 @@
       "op": "replace"
     },
     {
+      "key": "x.lectrosonics.flexSlot",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexEntryStatus",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexAction",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexSummary",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexResult",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexName",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexFrequency",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexCompat",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexMixMode",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexPreGain",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexLimiter",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexHfCorner",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexHfGain",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexBalance",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexWidth",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexMeterMode",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
+      "key": "x.lectrosonics.flexTaper",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
       "key": "x.lectrosonics.inputTrim",
       "scope": "channel",
       "op": "merge"

@@ -12,6 +12,7 @@
 import { LecnetDevice } from '../lecnet/device.js';
 import { LecnetError, UNQUOTABLE, buildSet, formatValue } from '../lecnet/reply.js';
 import * as m2t from './m2t.js';
+import * as flex from './flexlist.js';
 
 export const M2T_DIALECT = Object.freeze({
   model: m2t.MODEL,
@@ -181,6 +182,41 @@ export class M2tDevice extends LecnetDevice {
   /** Where a received scan's points lie: the transmitter's block, 100 kHz apart. */
   get irScan() {
     return m2t.irScanOf(this.features.band, this.identity?.firmware ?? '');
+  }
+
+  /**
+   * Send a FlexList to the beltpack held at the IR port, replacing the list it
+   * holds. Polling stops meanwhile. Resolves true when every entry went;
+   * rejects when the unit has no tunnel (firmware before FlexLists).
+   */
+  async sendFlexList(entries) {
+    const list = entries.slice(0, flex.LIMIT);
+    for (const e of list) {
+      if (!flex.isComplete(e)) throw new LecnetError('every FlexList entry needs a name and a frequency');
+      if (UNQUOTABLE.test(e.name)) throw new LecnetError('a FlexList name cannot contain quotes or backslashes');
+    }
+    return this.whilePaused(async () => {
+      try {
+        await this.send(`tunnel=${flex.TUNNEL_NETWORK}`);
+      } catch (err) {
+        throw new LecnetError(`this ${this.identity?.model ?? m2t.MODEL} cannot send FlexLists (it refused the IR tunnel); FlexLists need firmware 4.0.03 or later`);
+      }
+      let ok = true;
+      try {
+        // the clear is tried twice: the first command through a new tunnel can be lost
+        await this.send('flexclear').catch(() => this.send('flexclear'));
+        for (let i = 0; i < list.length && ok; i++) {
+          for (const line of flex.entryLines(list[i], i + 1)) {
+            await this.send(line);
+          }
+        }
+      } catch {
+        ok = false;
+      } finally {
+        await this.send('tunnel=0').catch(() => {});
+      }
+      return ok;
+    });
   }
 
   async setDescription(text) {

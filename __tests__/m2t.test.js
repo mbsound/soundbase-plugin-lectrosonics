@@ -399,10 +399,23 @@ const VALID = {
   panelLock: true,
   lcdBrightness: '50%',
   keyType: 'Shared',
+  flexSlot: 1,
+  flexName: 'LEAD VOX',
+  flexFrequency: 518.51,
+  flexCompat: 'D2',
+  flexMixMode: 'Swap L/R',
+  flexPreGain: '+6 dB',
+  flexLimiter: '-12 dBFS',
+  flexHfCorner: '7 kHz',
+  flexHfGain: '+3 dB',
+  flexBalance: 150,
+  flexWidth: 80,
+  flexMeterMode: 'Post-mix',
+  flexTaper: 'Linear',
 };
 
 /** Properties that run an action rather than hold a value: tested on their own. */
-const ACTIONS = new Set(['irSync', 'keyAction']);
+const ACTIONS = new Set(['irSync', 'keyAction', 'flexAction']);
 
 /** What each property reports after it is applied to channel 2. */
 const EXPECT = {
@@ -449,6 +462,19 @@ const EXPECT = {
   panelLock: [X('panelLock'), true],
   lcdBrightness: [X('lcdBrightness'), '50%'],
   keyType: [X('keyPolicy'), 'Shared'],
+  flexSlot: [X('flexSlot'), 1],
+  flexName: [X('flexName'), 'LEAD VOX'],
+  flexFrequency: [X('flexFrequency'), 518.5],
+  flexCompat: [X('flexCompat'), 'D2'],
+  flexMixMode: [X('flexMixMode'), 'Swap L/R'],
+  flexPreGain: [X('flexPreGain'), '+6 dB'],
+  flexLimiter: [X('flexLimiter'), '-12 dBFS'],
+  flexHfCorner: [X('flexHfCorner'), '7 kHz'],
+  flexHfGain: [X('flexHfGain'), '+3 dB'],
+  flexBalance: [X('flexBalance'), 100],
+  flexWidth: [X('flexWidth'), 80],
+  flexMeterMode: [X('flexMeterMode'), 'Post-mix'],
+  flexTaper: [X('flexTaper'), 'Linear'],
 };
 
 const writable = (props) => props.filter((p) => p.access !== 'readOnly' && !ACTIONS.has(p.id));
@@ -659,4 +685,94 @@ test('a scan a receiver sent by IR is read in pages of 500 over the block, once 
 test('before firmware 2.2.13 a received scan is read with scandata over A1B1', () => {
   assert.deepEqual(m2t.irScanOf('B1C1', '2.2.10'), { command: 'scandata', startKhz: 469_100, stepKhz: 100, points: 1463 });
   assert.deepEqual(m2t.irScanOf('B1C1', '2.2.13'), { command: 'scandata2', startKhz: 536_600, stepKhz: 100, points: 1556 });
+});
+
+const flexApply = (d, propertyId, value, emit) => profile.apply(d, { propertyId, value }, emit);
+
+test('FlexList: entries are edited one at a time; the next number past the end adds one', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const { emit, seen } = stubEmit();
+    await flexApply(d, 'flexAction', 'Clear the list', emit);
+    assert.equal(seen.get(X('flexSummary')), '0 of 24: Empty');
+    assert.match(seen.get(X('flexEntryStatus')), /^New entry 1/);
+    await flexApply(d, 'flexName', 'DRUMMER', emit);
+    assert.equal(seen.get(X('flexEntryStatus')), 'Entry 1 of 1: needs a name and a frequency');
+    await flexApply(d, 'flexFrequency', 512.6, emit);
+    assert.equal(seen.get(X('flexEntryStatus')), 'Entry 1 of 1');
+    await flexApply(d, 'flexSlot', 9, emit);
+    assert.equal(seen.get(X('flexSlot')), 2, 'clamped to the next new entry');
+    await flexApply(d, 'flexName', 'BASS', emit);
+    await flexApply(d, 'flexFrequency', 530, emit);
+    await assert.rejects(flexApply(d, 'flexName', 'DRUMMER', emit), (e) => e.status === 409 && /already in the list/.test(e.message));
+    await assert.rejects(flexApply(d, 'flexName', 'BA"SS', emit), (e) => e.status === 400);
+    assert.equal(seen.get(X('flexSummary')), '2 of 24: 1 DRUMMER 512.600 · 2 BASS 530.000');
+    await flexApply(d, 'flexSlot', 1, emit);
+    assert.equal(seen.get(X('flexName')), 'DRUMMER', 'choosing an entry shows its fields');
+    await flexApply(d, 'flexAction', 'Remove this entry', emit);
+    assert.equal(seen.get(X('flexSummary')), '1 of 24: 1 BASS 530.000');
+    assert.match(seen.get(X('flexResult')), /^Removed entry 1:/);
+    await flexApply(d, 'flexAction', "Add this M2T's channels", emit);
+    assert.equal(seen.get(X('flexSummary')), '3 of 24: 1 BASS 530.000 · 2 DRUMS MIX 518.500 · 3 VOX MIX 530.250');
+  }));
+
+test('FlexList: sent through the IR tunnel entry by entry, and the tunnel is always closed', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const { emit, seen } = stubEmit();
+    await flexApply(d, 'flexAction', 'Clear the list', emit);
+    await assert.rejects(flexApply(d, 'flexAction', 'Send to the beltpack at the IR port', emit), (e) => e.status === 409 && /empty/.test(e.message));
+    await flexApply(d, 'flexAction', "Add this M2T's channels", emit);
+    await flexApply(d, 'flexSlot', 2, emit);
+    await flexApply(d, 'flexCompat', 'HDM', emit);
+    await flexApply(d, 'flexLimiter', 'Off', emit);
+    await flexApply(d, 'flexTaper', 'Linear', emit);
+    await flexApply(d, 'flexAction', 'Send to the beltpack at the IR port', emit);
+    assert.match(seen.get(X('flexResult')), /^Sent 2 entries: done/);
+    const log = fake.log;
+    assert.equal(log[log.indexOf('tunnel=3') + 1], 'flexclear');
+    assert.equal(log.at(-1), 'tunnel=0');
+    assert.deepEqual(fake.flexReceived.map((e) => [e.index, e.name, e.mhz, e.linkmode]), [[1, 'DRUMS MIX', 518.5, 'DUET'], [2, 'VOX MIX', 530.25, 'HDM']]);
+    assert.equal(fake.flexReceived[1].thresh, -1);
+    assert.equal(fake.flexReceived[1].taper, 1);
+    assert.ok(log.slice(log.indexOf('flexbegin=-2')).slice(0, 14).join('|') === 'flexbegin=-2|name="VOX MIX"|mhz=530.25|mixmode=0|width=100|pregain=0|balance=0|hfcorner=1|hfboost=1|thresh=-1|metmod=0|taper=1|linkmode="HDM"|flexcommit');
+
+    // a refused entry fails the send, and the tunnel still closes
+    fake.flexFailsAt = 2;
+    await assert.rejects(flexApply(d, 'flexAction', 'Send to the beltpack at the IR port', emit), (e) => e.status === 409 && /Sync Flex/.test(e.message));
+    assert.equal(fake.tunnel, false);
+    assert.match(seen.get(X('flexResult')), /failed/);
+    // firmware with no tunnel says so
+    fake.flexFailsAt = null;
+    fake.noTunnel = true;
+    await assert.rejects(flexApply(d, 'flexAction', 'Send to the beltpack at the IR port', emit), /4\.0\.03/);
+    // polling carries on afterwards
+    const before = fake.log.length;
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(fake.log.slice(before).some((l) => l.startsWith('poll')), 'polling resumed');
+  }));
+
+test('FlexList: kept on disk per unit in the plugin data directory', async () => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const store = await import('../driver/flexlist-store.js');
+  const dir = mkdtempSync(join(tmpdir(), 'flex-'));
+  const was = process.env.SB_PLUGIN_DATA_DIR;
+  process.env.SB_PLUGIN_DATA_DIR = dir;
+  store.resetCache();
+  try {
+    store.setList('serial:1', [{ name: 'ONE', frequencyKhz: 512_610 }]);
+    store.resetCache();
+    const back = store.getList('serial:1');
+    assert.equal(back[0].name, 'ONE');
+    assert.equal(back[0].frequencyKhz, 512_600, 'snapped to 25 kHz');
+    assert.deepEqual(store.getList('serial:2'), []);
+    assert.ok(JSON.parse(readFileSync(join(dir, 'flexlists.json'), 'utf8'))['serial:1']);
+  } finally {
+    if (was == null) delete process.env.SB_PLUGIN_DATA_DIR;
+    else process.env.SB_PLUGIN_DATA_DIR = was;
+    store.resetCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

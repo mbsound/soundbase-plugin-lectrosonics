@@ -138,10 +138,7 @@ export class LecnetDevice extends EventEmitter {
    * meanwhile. Resolves true when the transfer worked.
    */
   async irTransfer(line, { timeoutMs = 15_000, gapMs = 200 } = {}) {
-    const wasRunning = this.running;
-    this.running = false;
-    clearTimeout(this.loopTimer);
-    try {
+    return this.whilePaused(async () => {
       await this.send(line);
       const deadline = Date.now() + timeoutMs;
       for (;;) {
@@ -152,6 +149,16 @@ export class LecnetDevice extends EventEmitter {
         if (Date.now() > deadline) return false;
         await new Promise((r) => setTimeout(r, gapMs));
       }
+    });
+  }
+
+  /** Run `fn` with polling stopped, then start it again. */
+  async whilePaused(fn) {
+    const wasRunning = this.running;
+    this.running = false;
+    clearTimeout(this.loopTimer);
+    try {
+      return await fn();
     } finally {
       if (wasRunning && !this.closed) {
         this.running = true;

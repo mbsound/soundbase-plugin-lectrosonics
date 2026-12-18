@@ -191,8 +191,49 @@ export class FakeM2t extends FakeLecnet {
     });
   }
 
+  /**
+   * The beltpack at the IR port, reached through the tunnel: it takes a
+   * FlexList entry by entry. `flexReceived` is the list it holds; `noTunnel`
+   * plays firmware without one; `flexFailsAt` refuses that entry's commit.
+   */
+  tunnelLine(line) {
+    if (/^tunnel\s*=\s*0$/i.test(line)) {
+      this.tunnel = false;
+      return 'OK';
+    }
+    if (/^flexclear$/i.test(line)) {
+      this.flexReceived = [];
+      return 'OK';
+    }
+    let m;
+    if ((m = /^flexbegin\s*=\s*-(\d+)$/i.exec(line))) {
+      this.flexPending = { index: Number(m[1]) };
+      return 'OK';
+    }
+    if (/^flexcommit$/i.test(line)) {
+      if (!this.flexPending) return 'ERROR';
+      if (this.flexFailsAt === this.flexPending.index) return 'ERROR';
+      this.flexReceived.push(this.flexPending);
+      this.flexPending = null;
+      return 'OK';
+    }
+    if ((m = /^([a-z]+)\s*=\s*(.*)$/i.exec(line)) && this.flexPending) {
+      const k = m[1].toLowerCase();
+      if (!['name', 'mhz', 'mixmode', 'width', 'pregain', 'balance', 'hfcorner', 'hfboost', 'thresh', 'metmod', 'taper', 'linkmode'].includes(k)) return 'ERROR';
+      this.flexPending[k] = k === 'name' || k === 'linkmode' ? unquote(m[2]) : Number(m[2]);
+      return 'OK';
+    }
+    return 'ERROR';
+  }
+
   answer(line) {
     let m;
+    if (this.tunnel) return this.tunnelLine(line.trim());
+    if ((m = /^tunnel\s*=\s*(\d+)$/i.exec(line))) {
+      if (this.noTunnel) return 'ERROR';
+      this.tunnel = Number(m[1]) !== 0;
+      return 'OK';
+    }
     if ((m = PAGE_RE.exec(line))) {
       const poll = m[1].toLowerCase();
       if (poll === 'poll2' && this.state.poll2) return `OK $${buildPage('poll2', this.state)}`;
