@@ -348,3 +348,8 @@ test('the digital modes are D2, DCHX and HDM; hybrid and digital carry talkback,
   assert.deepEqual(dsqd.COMPAT_MODES.filter((m) => dsqd.isDigital(m.code)).map((m) => m.label), ['D2 (Digital)', 'DCHX Left', 'DCHX Right', 'HDM']);
   assert.deepEqual(dsqd.COMPAT_MODES.filter((m) => !dsqd.talkbackAvailable(m.code)).map((m) => m.label), ['Duet Ch 1', 'Duet Ch 2']);
 });
+
+test('the unit shows its outputs: analog with Dante, or analog with AES3', () => {
+  assert.equal(dsqd.outputsOf('DSQD'), 'Analog + Dante');
+  assert.equal(dsqd.outputsOf('DSQD/AES3'), 'Analog + AES3');
+});

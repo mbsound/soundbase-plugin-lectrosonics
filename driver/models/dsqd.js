@@ -15,6 +15,8 @@ import { HexReader } from '../lecnet/hex.js';
 
 export const MODEL = 'DSQD';
 export const IDS = Object.freeze(['DSQD', 'DSQD/AES3']);
+/** Every channel leaves on its analog XLR and, at the same time, on the unit's digital output: Dante, or AES3 on the DSQD/AES3. */
+export const outputsOf = (model) => (/AES3/i.test(String(model ?? '')) ? 'Analog + AES3' : 'Analog + Dante');
 export const CHANNELS = 4;
 
 export const FAST_BYTES = 31;

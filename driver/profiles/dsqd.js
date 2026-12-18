@@ -211,7 +211,10 @@ const PRODUCT = {
       { type: 'indicator', bind: X('testTone'), label: 'Test tone', tone: 'warning', region: 'detail' },
       { type: 'indicator', bind: X('scanning'), label: 'Scanning', tone: 'warning', region: 'detail' },
     ],
-    device: deviceLayout([{ type: 'indicator', bind: X('panelLock'), label: 'Panel locked', tone: 'warning' }]),
+    device: deviceLayout([
+      { type: 'value', bind: X('audioOutputs'), label: 'Outputs', format: 'text' },
+      { type: 'indicator', bind: X('panelLock'), label: 'Panel locked', tone: 'warning' },
+    ]),
   },
 };
 
@@ -223,7 +226,7 @@ export default {
   channels: dsqd.CHANNELS,
   manifest: {
     product: PRODUCT,
-    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys('testTones')],
+    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys('testTones', 'audioOutputs')],
   },
 
   createDevice: ({ host, port }) => new DsqdDevice({ host, port }),
@@ -244,6 +247,7 @@ export default {
   reportAll(d, emit) {
     const { fast, rx, tx, mf, tt } = d.state;
     emit(X('testTones'), !!d.features.testTones);
+    emit(X('audioOutputs'), dsqd.outputsOf(d.identity?.model));
     if (rx) reportRx(emit, rx, d.identity?.hardware);
     reportGroups(emit, rx, d.state.ug);
     if (fast) reportFast(emit, fast, rx);

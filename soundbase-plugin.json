@@ -283,6 +283,12 @@
             "format": "text"
           },
           {
+            "type": "value",
+            "bind": "x.lectrosonics.audioOutputs",
+            "label": "Outputs",
+            "format": "text"
+          },
+          {
             "type": "indicator",
             "bind": "x.lectrosonics.panelLock",
             "label": "Panel locked",
@@ -2040,6 +2046,11 @@
       "op": "replace"
     },
     {
+      "key": "x.lectrosonics.audioOutputs",
+      "scope": "device",
+      "op": "replace"
+    },
+    {
       "key": "x.lectrosonics.rfEnabled",
       "scope": "channel",
       "op": "merge"
@@ -2373,11 +2384,6 @@
       "key": "x.lectrosonics.txGain",
       "scope": "channel",
       "op": "merge"
-    },
-    {
-      "key": "x.lectrosonics.audioOutputs",
-      "scope": "device",
-      "op": "replace"
     },
     {
       "key": "x.lectrosonics.aesSampleRate",
