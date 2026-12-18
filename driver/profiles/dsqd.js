@@ -35,20 +35,43 @@ function batteryWarning(f) {
 
 export function reportFast(emit, fast, rx) {
   const live = (i) => fast[i].link && (rx?.[i]?.powered ?? true);
+  // In vector (or ratio) diversity the two channels of a pair are one receiver:
+  // the pair's first channel takes antenna A, its second antenna B, and both
+  // cards show both levels. Audio comes from the first channel.
+  const leaderOf = (i) => dsqd.pairLeader(i + 1) - 1;
+  const paired = (i) => rx?.[leaderOf(i)]?.diversity === dsqd.DIVERSITY_COMBINED;
+  const rf = (f) => (f.rssiRaw > 0 ? f.rfDbm : -107);
   emit('meters', {
     timestamp: Date.now(),
     channels: Object.fromEntries(
-      fast.map((f, i) => [
-        i + 1,
-        live(i)
-          ? { rf1: f.rfDbm, af: f.audioDb, afPeakLevel: f.audioPeakDb, div1: f.antennaA, div2: !f.antennaA, txOn: true, pllLocked: f.pllLock }
-          : { rf1: f.rssiRaw > 0 ? f.rfDbm : -107, txOn: false, pllLocked: f.pllLock },
-      ]),
+      fast.map((f, i) => {
+        if (paired(i)) {
+          const a = fast[leaderOf(i)];
+          const b = fast[leaderOf(i) + 1];
+          const on = live(leaderOf(i)) || live(leaderOf(i) + 1);
+          return [
+            i + 1,
+            on
+              ? { rf1: rf(a), rf2: rf(b), af: a.audioDb, afPeakLevel: a.audioPeakDb, txOn: true, pllLocked: a.pllLock && b.pllLock }
+              : { rf1: rf(a), rf2: rf(b), txOn: false, pllLocked: a.pllLock && b.pllLock },
+          ];
+        }
+        return [
+          i + 1,
+          live(i)
+            ? { rf1: f.rfDbm, af: f.audioDb, afPeakLevel: f.audioPeakDb, div1: f.antennaA, div2: !f.antennaA, txOn: true, pllLocked: f.pllLock }
+            : { rf1: rf(f), txOn: false, pllLocked: f.pllLock },
+        ];
+      }),
     ),
   });
-  emit('battery', { timestamp: Date.now(), channels: Object.fromEntries(fast.map((f, i) => [i + 1, live(i) ? { percent: f.batteryPercent } : {}])) });
+  emit(X('diversityPaired'), perChannel(fast, (f, i) => paired(i)));
+  emit(X('rfLabel'), perChannel(fast, (f, i) => (paired(i) ? 'Ant A' : 'RF')));
+  // a paired receiver's transmitter battery is read on the pair's first channel
+  const batteryOf = (i) => (paired(i) ? leaderOf(i) : i);
+  emit('battery', { timestamp: Date.now(), channels: Object.fromEntries(fast.map((f, i) => [i + 1, live(batteryOf(i)) ? { percent: fast[batteryOf(i)].batteryPercent } : {}])) });
   emit(X('link'), perChannel(fast, (f, i) => live(i)));
-  emit(X('antenna'), perChannel(fast, (f, i) => (live(i) ? (f.antennaA ? 'A' : 'B') : '')));
+  emit(X('antenna'), perChannel(fast, (f, i) => (paired(i) ? 'A+B' : live(i) ? (f.antennaA ? 'A' : 'B') : '')));
   emit(X('txMute'), perChannel(fast, (f, i) => live(i) && f.txMute));
   emit(X('keysMatch'), perChannel(fast, (f) => f.keysMatch));
   emit(X('batteryVolts'), perChannel(fast, (f, i) => (live(i) ? f.batteryVolts.toFixed(2) : '')));
@@ -94,7 +117,7 @@ export function reportMf(emit, mf) {
 
 const reportTt = (emit, tt) => emit(X('testTone'), perChannel(tt, (on) => on));
 
-const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
+const CHANNEL_KEYS = ['mode', 'modeShort', 'diversityMode', 'diversityPaired', 'rfLabel', 'link', 'txName', 'txBlock', 'txType', 'batteryVolts', 'batteryTimer', 'batteryWarning', 'txMute', 'keysMatch', 'powered', 'audioLevel', 'smartNr', 'phase', 'groupTuning', 'talkback', 'talkbackActive', 'testTone', 'antenna', 'scanning'];
 
 const PRODUCT = {
   deviceTypeId: productId(KEY),
@@ -107,7 +130,9 @@ const PRODUCT = {
   layout: {
     meterStyle: 'bar',
     channel: [
-      { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF' },
+      // one level normally; antennas A and B while the pair works as one receiver
+      { type: 'meter', bind: 'meters.rf1', metric: 'RF_LEVEL', label: 'RF', labelFrom: { bind: X('rfLabel') } },
+      { type: 'meter', bind: 'meters.rf2', metric: 'RF_LEVEL', label: 'Ant B', visibleWhen: { bind: X('diversityPaired') } },
       { type: 'meter', bind: 'meters.af', metric: 'AUDIO_LEVEL', label: 'Audio' },
       { type: 'value', bind: X('modeShort'), label: 'Mode', format: 'text' },
       { type: 'indicator', bind: X('link'), label: 'Link', tone: 'success' },

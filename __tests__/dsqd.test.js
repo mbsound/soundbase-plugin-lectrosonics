@@ -212,3 +212,23 @@ test('diversity labels follow the hardware: vector on current units, ratio on th
   assert.deepEqual([...dsqd.diversityModes('DSQD-0')], ['Switched', 'Ratio', 'Frequency']);
   assert.deepEqual([1, 2, 3, 4].map(dsqd.pairLeader), [1, 1, 3, 3]);
 });
+
+test('a pair in vector diversity shows antenna A and B levels on both its cards; switched and frequency show one', async () => {
+  const { reportFast } = await import('../driver/profiles/dsqd.js');
+  const fast = [100, 140, 60, 80].map((rssiRaw) => ({
+    link: true, pllLock: true, antennaA: true, rssiRaw, rfDbm: rssiRaw / 4 - 107, audioDb: -20, audioPeakDb: -10,
+    batteryPercent: rssiRaw, batteryVolts: 1.4, batteryTimerMin: 60, txMute: false, keysMatch: true, talkbackActive: false, scanning: false,
+  }));
+  const rx = [1, 1, 2, 2].map((diversity) => ({ diversity, powered: true }));
+  const seen = new Map();
+  reportFast((k, v) => seen.set(k, v), fast, rx);
+  const m = seen.get('meters').channels;
+  assert.deepEqual([m[1].rf1, m[1].rf2], [-82, -72], 'pair 1 in vector: channel 1 is antenna A, channel 2 antenna B');
+  assert.deepEqual([m[2].rf1, m[2].rf2], [-82, -72], 'the second card of the pair shows the same receiver');
+  assert.equal(m[2].af, -20);
+  assert.equal(m[3].rf2, undefined, 'frequency diversity keeps one level per channel');
+  assert.deepEqual(seen.get('x.lectrosonics.rfLabel').channels, { 1: 'Ant A', 2: 'Ant A', 3: 'RF', 4: 'RF' });
+  assert.deepEqual(seen.get('x.lectrosonics.diversityPaired').channels, { 1: true, 2: true, 3: false, 4: false });
+  assert.deepEqual(seen.get('battery').channels[2], { percent: 100 }, 'the pair reads its transmitter battery on its first channel');
+  assert.equal(seen.get('x.lectrosonics.antenna').channels[1], 'A+B');
+});

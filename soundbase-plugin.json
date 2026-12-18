@@ -75,7 +75,19 @@
             "type": "meter",
             "bind": "meters.rf1",
             "metric": "RF_LEVEL",
-            "label": "RF"
+            "label": "RF",
+            "labelFrom": {
+              "bind": "x.lectrosonics.rfLabel"
+            }
+          },
+          {
+            "type": "meter",
+            "bind": "meters.rf2",
+            "metric": "RF_LEVEL",
+            "label": "Ant B",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.diversityPaired"
+            }
           },
           {
             "type": "meter",
@@ -1829,6 +1841,16 @@
     },
     {
       "key": "x.lectrosonics.diversityMode",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.diversityPaired",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.rfLabel",
       "scope": "channel",
       "op": "merge"
     },
