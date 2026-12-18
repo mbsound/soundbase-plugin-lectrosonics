@@ -457,13 +457,27 @@ const SAMPLES = {
   smartNr: [2, 'Full', (s) => s['x.lectrosonics.smartNr'].channels[2] === 'Full'],
   phase: [6, 'Inverted', (s) => s['x.lectrosonics.phase'].channels[6] === 'Inverted'],
   groupTuning: [3, 'C', (s) => s['x.lectrosonics.groupTuning'].channels[3] === 'C'],
+  diversityMode: [3, 'Ratio', (s) => s['x.lectrosonics.diversityMode'].channels[3] === 'Ratio' && s['x.lectrosonics.diversityMode'].channels[4] === 'Ratio'],
+  talkbackEnable: [1, true, (s) => s['x.lectrosonics.talkbackEnable'].channels[1] === true && s['x.lectrosonics.talkbackEnable'].channels[2] === true],
+  mixMode: [2, 'Mix Both', (s) => s['x.lectrosonics.mixMode'].channels[1] === 'Mix Both' && s['x.lectrosonics.mixMode'].channels[2] === 'Mix Both'],
+  mixTrim: [4, -30, (s) => s['x.lectrosonics.mixTrim'].channels[4] === -20 && s['x.lectrosonics.mixTrim'].channels[3] === 0],
+  batteryType: [2, 'AA Timer', (s) => s['x.lectrosonics.batteryType'].channels[2] === 'AA Timer'],
+  batteryAlert: [2, 700, (s) => s['x.lectrosonics.batteryAlert'].channels[2] === 599],
+  txStepSize: [3, '100 kHz', (s) => s['x.lectrosonics.txStepSize'].channels[3] === '100 kHz'],
+  block606: [3, true, (s) => s['x.lectrosonics.block606'].channels[3] === true && s['x.lectrosonics.block606'].channels[4] === true && s.frequency.channels[3] === 606],
+  irSync: [1, 'Send settings to transmitter', (s) => /^Send settings to transmitter: done \d\d:\d\d$/.test(s['x.lectrosonics.irSyncResult'].channels[1]) && s['x.lectrosonics.irSync'].channels[1] === '—'],
+  userGroupU: [5, '490.0, 491.25 999', (s) => s['x.lectrosonics.userGroupU'].channels[5] === '490.000, 491.250, 511.975' && s['x.lectrosonics.userGroupU'].channels[6] === '490.000, 491.250, 511.975'],
+  userGroupV: [1, '472.1, 500', (s) => s['x.lectrosonics.userGroupV'].channels[1] === '472.100, 500.000'],
+  modulePanelLock: [6, true, (s) => s['x.lectrosonics.modulePanelLock'].channels[5] === true && s['x.lectrosonics.modulePanelLock'].channels[6] === true],
+  backlight: [1, 'Off', (s) => s['x.lectrosonics.moduleBacklight'].channels[1] === 'Off' && s['x.lectrosonics.moduleBacklight'].channels[2] === 'Off'],
 };
 
 test('every property applies against the unit and reports what it read back', () =>
   withUnit(async (d, fake) => {
     await d.open();
     // the per-group frequency lists have their own test
-    const ids = [...new Set(profile.properties(d).map((p) => p.id))].filter((id) => !id.startsWith('groupEntry'));
+    // read-only fields are not set; Allow scanning is handled by the adapter
+    const ids = [...new Set(profile.properties(d).filter((p) => p.access === 'readWrite').map((p) => p.id))].filter((id) => !id.startsWith('groupEntry') && id !== 'allowScan');
     assert.deepEqual([...ids].sort(), Object.keys(SAMPLES).sort());
     for (const id of ids) {
       const [channelIndex, value, check] = SAMPLES[id];
@@ -557,3 +571,204 @@ test('group tuning: the card shows the entry, the settings list each group, and 
     assert.equal(got.get('x.lectrosonics.groupTuning').channels[1], 'B');
     await assert.rejects(profile.apply(d, { propertyId: 'groupTuning', channelIndex: 1, value: 'Fine Tune' }, () => {}), (e) => e.status === 400);
   }));
+
+// --- settings beyond tuning ---------------------------------------------------
+
+test('every settings section starts collapsed, and every property names a declared section', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const ids = new Set(profile.propertyGroups.map((g) => g.id));
+    for (const g of profile.propertyGroups) assert.equal(g.collapsed, true, `${g.label} starts collapsed`);
+    for (const props of [profile.properties(), profile.properties(d)]) {
+      for (const p of props) if (p.group != null) assert.ok(ids.has(p.group), `${p.id} is filed under ${p.group}`);
+    }
+  }));
+
+test('the group preset sits right after the frequency, and shows only with a group', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const props = profile.properties(d);
+    const at = props.findIndex((p) => p.id === 'groupPreset');
+    assert.equal(props[at - 1].id, 'frequency');
+    assert.equal(props[at].access, 'readOnly');
+    assert.deepEqual(props[at].visibleWhen, { property: 'groupTuning', in: ['A', 'B', 'C', 'D', 'U', 'V'] });
+  }));
+
+test('module settings go out per module, or as the four-module vector, and read back', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const noop = () => {};
+    await profile.apply(d, { propertyId: 'mixMode', channelIndex: 4, value: 'Mix to 1' }, noop);
+    await profile.apply(d, { propertyId: 'modulePanelLock', channelIndex: 1, value: true }, noop);
+    await profile.apply(d, { propertyId: 'backlight', channelIndex: 5, value: '5 Min' }, noop);
+    await profile.apply(d, { propertyId: 'diversityMode', channelIndex: 6, value: 'Ratio' }, noop);
+    await profile.apply(d, { propertyId: 'talkbackEnable', channelIndex: 2, value: true }, noop);
+    await profile.apply(d, { propertyId: 'block606', channelIndex: 4, value: true }, noop);
+    for (const line of ['rxmixmode(2)=1', 'rxlocked(1)=1', 'rxbl(3)=2', 'rxdivmode(*)={0,0,1,0}', 'rxtben(*)={1,0,0,0}', 'txblock606(*)={0,1,0,0}']) {
+      assert.ok(fake.log.includes(line), line);
+    }
+    assert.equal(fake.state.modules[1].mixMode, 1);
+    assert.equal(fake.state.modules[2].diversityMode, 1);
+    assert.equal(fake.state.channels[3].tx.block, '606');
+    assert.equal(fake.state.channels[2].rx.pilotBlock, 606, 'the module follows its transmitters onto pilot block 606');
+    assert.equal(d.state.rx[3].frequencyKhz, 606_000, 'and into the span block 606 leaves on B1');
+    // off again: back on the band, the pilot block follows the frequency
+    await profile.apply(d, { propertyId: 'block606', channelIndex: 3, value: false }, noop);
+    assert.ok(fake.log.includes('txblock606(*)={0,0,0,0}'));
+    assert.equal(fake.state.channels[2].tx.block, 'B1');
+    assert.equal(fake.state.channels[2].rx.pilotBlock, 23);
+  }));
+
+test('channel settings go out as the eight-channel vector; mix trim is a cut, shown below 0 dB', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const seen = new Map();
+    const emit = (k, v) => seen.set(k, v);
+    await profile.apply(d, { propertyId: 'mixTrim', channelIndex: 2, value: -6 }, emit);
+    assert.ok(fake.log.includes('rxmixtrim(*,*)={0,6,0,0,0,0,0,0}'));
+    assert.equal(seen.get('x.lectrosonics.mixTrim').channels[2], -6);
+    await profile.apply(d, { propertyId: 'batteryType', channelIndex: 1, value: '9V Timer' }, emit);
+    assert.ok(fake.log.includes('txbtype(*,*)={2,3,4,3,4,3,4,3}'));
+    await profile.apply(d, { propertyId: 'batteryAlert', channelIndex: 1, value: 90 }, emit);
+    assert.ok(fake.log.includes('txbtime(*,*)={90,120,120,120,120,120,120,120}'));
+    await profile.apply(d, { propertyId: 'txStepSize', channelIndex: 2, value: '100 kHz' }, emit);
+    assert.ok(fake.log.includes('txstepsize(*,*)={1,0,1,1,0,0,0,0}'));
+    assert.equal(seen.get('x.lectrosonics.txStepSize').channels[2], '100 kHz');
+    assert.equal(seen.get('x.lectrosonics.batteryAlert').channels[1], 90);
+  }));
+
+test('a coarser step moves an off-grid frequency down onto 100 kHz', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const seen = new Map();
+    const emit = (k, v) => seen.set(k, v);
+    // channel 1: SRc with a 25 kHz transmitter
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 1, value: 512.175 }, emit);
+    assert.equal(seen.get('frequency').channels[1], 512.175);
+    await profile.apply(d, { propertyId: 'txStepSize', channelIndex: 1, value: '100 kHz' }, emit);
+    assert.equal(seen.get('frequency').channels[1], 512.1);
+    // channel 5: SRb, Fine Tune gives 25 kHz steps; leaving it goes back to 100 kHz
+    await profile.apply(d, { propertyId: 'groupTuning', channelIndex: 5, value: 'Fine Tune' }, emit);
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 5, value: 490.075 }, emit);
+    assert.equal(seen.get('frequency').channels[5], 490.075);
+    await profile.apply(d, { propertyId: 'groupTuning', channelIndex: 5, value: 'Normal' }, emit);
+    assert.equal(seen.get('frequency').channels[5], 490);
+  }));
+
+test('what a module cannot do is a 409 with the reason', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const noop = () => {};
+    const refused = async (command, pattern) =>
+      assert.rejects(profile.apply(d, command, noop), (err) => err instanceof HttpError && err.status === 409 && pattern.test(err.message), JSON.stringify(command));
+    await refused({ propertyId: 'txStepSize', channelIndex: 5, value: '25 kHz' }, /for an SRc module; slot 3 holds an SRb/);
+    await refused({ propertyId: 'talkbackEnable', channelIndex: 5, value: true }, /SRc/);
+    await refused({ propertyId: 'block606', channelIndex: 1, value: true }, /bands B1, C1, B2; slot 1 is on A1/);
+    await refused({ propertyId: 'irSync', channelIndex: 6, value: 'Send settings to transmitter' }, /SRc/);
+    await profile.apply(d, { propertyId: 'mode', channelIndex: 1, value: '100 Series' }, noop);
+    await refused({ propertyId: 'talkbackEnable', channelIndex: 1, value: true }, /needs Digital Hybrid mode on channel 1; it is in 100 Series/);
+    fake.state.modules[0].scanning = true;
+    await d.poll('pollrx');
+    await refused({ propertyId: 'diversityMode', channelIndex: 1, value: 'Ratio' }, /scanning/);
+    fake.state.modules[1].powered = false;
+    await d.poll('pollrx');
+    await refused({ propertyId: 'irSync', channelIndex: 3, value: 'Send settings to transmitter' }, /powered off/);
+    await assert.rejects(profile.apply(d, { propertyId: 'userGroupU', channelIndex: 1, value: Array(17).fill('480').join(',') }, noop), (e) => e.status === 400);
+    await assert.rejects(profile.apply(d, { propertyId: 'userGroupU', channelIndex: 1, value: '480, loud' }, noop), (e) => e.status === 400);
+    await assert.rejects(profile.apply(d, { propertyId: 'mixTrim', channelIndex: 1, value: 'x' }, noop), (e) => e.status === 400);
+    await assert.rejects(profile.apply(d, { propertyId: 'backlight', channelIndex: 1, value: 'Dim' }, noop), (e) => e.status === 400);
+  }));
+
+test('sending settings to a transmitter is txsendset(m,s) with no value; a refusal reports failed', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    const seen = new Map();
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 4, value: 'Send settings to transmitter' }, (k, v) => seen.set(k, v));
+    assert.ok(fake.log.includes('txsendset(2,2)'));
+    assert.match(seen.get('x.lectrosonics.irSyncResult').channels[4], /done/);
+    await profile.apply(d, { propertyId: 'irSync', channelIndex: 4, value: '—' }, () => {});
+    assert.equal(fake.log.filter((l) => l.startsWith('txsendset')).length, 1, 'the ready option sends nothing');
+    fake.action = () => false;
+    await assert.rejects(
+      profile.apply(d, { propertyId: 'irSync', channelIndex: 4, value: 'Send settings to transmitter' }, (k, v) => seen.set(k, v)),
+      (e) => e.status === 409 && /IR port/.test(e.message),
+    );
+    assert.match(seen.get('x.lectrosonics.irSyncResult').channels[4], /failed/);
+  }));
+
+test('a user group goes out as usrgrpfreq(m,g)=$ with a count and little-endian indexes', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    assert.equal(op.groupWire([16, 0x123]), '0210002301');
+    assert.equal(op.groupKhzToIndex(472_100, 'A1'), 80);
+    assert.equal(op.groupKhzToIndex(500_000, 'A1'), 1024 + (500_000 - 486_400) / 25, 'above block 470, A1 counts in the numbered blocks');
+    assert.equal(op.groupIndexToKhz(op.groupKhzToIndex(500_000, 'A1'), 'A1'), 500_000);
+    assert.equal(op.groupKhzToIndex(560_000, 'A1'), null);
+    const seen = new Map();
+    await profile.apply(d, { propertyId: 'userGroupV', channelIndex: 6, value: '488.4, 490.025' }, (k, v) => seen.set(k, v));
+    const idx = [(488_400 - 486_400) / 25, (490_025 - 486_400) / 25];
+    assert.ok(fake.log.includes(`usrgrpfreq(3,2)=$${op.groupWire(idx)}`));
+    assert.deepEqual(fake.state.modules[2].groups.V, idx);
+    assert.equal(seen.get('x.lectrosonics.userGroupV').channels[5], '488.400, 490.025');
+    // the read-back group drives the card's entry too
+    await profile.apply(d, { propertyId: 'groupTuning', channelIndex: 5, value: 'V' }, (k, v) => seen.set(k, v));
+    await profile.apply(d, { propertyId: 'frequency', channelIndex: 5, value: 488.4 }, (k, v) => seen.set(k, v));
+    assert.equal(seen.get('x.lectrosonics.groupChannel').channels[5], 'V-01');
+  }));
+
+test('the network is shown read-only', () =>
+  withUnit(async (d) => {
+    await d.open();
+    const seen = new Map();
+    profile.reportAll(d, (k, v) => seen.set(k, v));
+    const net = profile.properties(d).filter((p) => p.group === 'network');
+    assert.deepEqual(net.map((p) => p.id), ['dhcp', 'ipAddress', 'netmask', 'gateway', 'tcpPort', 'macAddress']);
+    assert.ok(net.every((p) => p.access === 'readOnly' && p.scope === 'device'));
+    assert.equal(seen.get('x.lectrosonics.dhcp'), false);
+    assert.equal(seen.get('x.lectrosonics.netmask'), '255.255.255.0');
+    assert.equal(seen.get('x.lectrosonics.gateway'), '192.0.2.1');
+    assert.equal(seen.get('x.lectrosonics.tcpPort'), 4080);
+  }));
+
+// --- the scan -------------------------------------------------------------------
+
+test('pollsd(n): a big-endian start index, then one level byte per 100 kHz', () => {
+  const body = Buffer.from([0x01, 0x02, 10, 20, 30]);
+  const { body: sd } = op.parsePage('pollsd(3)', hexOf(Buffer.concat([fastBlock(), body])));
+  assert.deepEqual(sd, { start: 0x0102, levels: [10, 20, 30], channel: 3 });
+  assert.deepEqual(op.moduleScan('A1'), { startKhz: 469_100, stepKhz: 100, points: 695 });
+  assert.deepEqual(op.moduleScan('19'), { startKhz: 485_400, stepKhz: 100, points: 276 });
+  assert.deepEqual(op.scanUnion([op.moduleScan('A1'), op.moduleScan('B1')]), { startKhz: 469_100, stepKhz: 100, points: (615_300 - 469_100) / 100 + 1 });
+});
+
+test('the scan: every powered module sweeps its band, shown on one grid, then the modules go back', () =>
+  withUnit(async (d, fake) => {
+    await d.open();
+    assert.equal(profile.manifest.product.capabilities.spectrumAnalyzer, true);
+    const geo = profile.scan.geometry(d);
+    // A1, B1 and block 19 are fitted and powered: 469.1 .. 615.3 MHz
+    assert.deepEqual(geo, { startKhz: 469_100, stepKhz: 100, points: 1463 });
+    await profile.scan.start(d);
+    for (const line of ['rxscaninit(1)=1', 'rxscaninit(2)=1', 'rxscaninit(3)=1', 'rxscan(*)={1,1,1,0}']) assert.ok(fake.log.includes(line), line);
+    let levels;
+    for (let k = 0; k < 15; k++) levels = await profile.scan.read(d);
+    assert.equal(levels.length, geo.points);
+    assert.ok(fake.log.includes('pollsd(1)? $') && fake.log.includes('pollsd(3)? $') && fake.log.includes('pollsd(5)? $'));
+    // a carrier at channel 1's 512.100 MHz stands above the floor
+    const at = (khz) => levels[(khz - geo.startKhz) / geo.stepKhz];
+    assert.ok(at(512_100) > at(530_000) + 20, `${at(512_100)} over ${at(530_000)}`);
+    assert.ok(at(512_100) <= op.RSSI_DBM.ceiling && at(530_000) >= op.RSSI_DBM.floor);
+    await profile.scan.stop(d);
+    assert.ok(fake.log.includes('rxscan(*)={0,0,0,0}'));
+    assert.ok(fake.state.modules.every((m) => !m.scanning));
+  }));
+
+test('the scan needs a powered module', () => {
+  const s = defaultState();
+  for (const m of s.modules) m.powered = false;
+  return withUnit(async (d) => {
+    await d.open();
+    assert.deepEqual(profile.scan.geometry(d), op.SCAN_DEFAULT);
+    await assert.rejects(profile.scan.start(d), /no powered receiver module/);
+  }, s);
+});

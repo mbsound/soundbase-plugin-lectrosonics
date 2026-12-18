@@ -205,7 +205,10 @@ export function pilotBlockFor(khz, current) {
 export function requiredPilotBlock(rx, tx, khz) {
   if (moduleType(rx.block) === MODULE_TYPES.SRB) return Number(rx.block);
   if (tx?.block && tx.block !== rx.block && /^\d+$/.test(tx.block)) return Number(tx.block);
-  return pilotBlockFor(khz, rx.pilotBlock);
+  // with the transmitter on the band, pilot block 606 does not apply
+  const list = pilotBlocksFor(khz).filter((b) => b !== 606);
+  if (list.length === 0) return rx.pilotBlock;
+  return list.includes(rx.pilotBlock) ? rx.pilotBlock : list[0];
 }
 
 /** A user-group channel index -> kHz for a module's band (A1 counts its "470" block first). */
@@ -215,6 +218,30 @@ export function groupIndexToKhz(index, block) {
   if (!r) return null;
   if ((b === 'A1' || b === 'A1B1') && index >= STEPS_PER_BLOCK) return 486_400 + (index - STEPS_PER_BLOCK) * 25;
   return r.startKhz + index * 25;
+}
+
+/**
+ * kHz -> a user-group channel index for a module's band, or null outside it.
+ * On A1 a frequency below 495.700 MHz is counted in block 470, above it in
+ * the numbered blocks.
+ */
+export function groupKhzToIndex(khz, block) {
+  const b = String(block ?? '').trim();
+  const r = blockRange(b);
+  if (!r || !Number.isInteger(khz) || khz % 25 !== 0) return null;
+  if ((b === 'A1' || b === 'A1B1') && khz >= 495_700) {
+    const idx = STEPS_PER_BLOCK + (khz - 486_400) / 25;
+    return khz < r.startKhz + r.widthKhz ? idx : null;
+  }
+  if (khz < r.startKhz || khz >= r.startKhz + r.widthKhz) return null;
+  const idx = (khz - r.startKhz) / 25;
+  return (b === 'A1' || b === 'A1B1') && idx >= STEPS_PER_BLOCK ? null : idx;
+}
+
+/** A user group as the unit takes it after `$`: a count byte, then each index as two bytes, low first. */
+export function groupWire(indexes) {
+  const hex = (n) => (n & 0xff).toString(16).padStart(2, '0').toUpperCase();
+  return hex(indexes.length) + indexes.map((i) => hex(i) + hex(i >> 8)).join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +362,17 @@ export const isTimerBattery = (type) => type === 2 || type === 5;
 /** Receiver audio output level, dBu. */
 export const AUDIO_LEVEL = Object.freeze({ min: -50, max: 5 });
 
+/** Mix trim, dB: the unit holds the cut as 0..20; it is shown as -20..0. */
+export const MIX_TRIM = Object.freeze({ min: -20, max: 0 });
+/** Transmitter battery alert time, minutes (9:59 at most). */
+export const BATTERY_ALERT_MAX_MIN = 599;
+/** Transmitter step size: wire value 1 = 25 kHz, 0 = 100 kHz. */
+export const TX_STEPS = Object.freeze(['25 kHz', '100 kHz']);
+export const txStepWire = (khz) => (khz === 25 ? 1 : 0);
+/** SRc bands whose transmitter may be moved to block 606. */
+export const BLOCK606_BANDS = Object.freeze(['B1', 'C1', 'B2']);
+export const offersBlock606 = (block) => BLOCK606_BANDS.includes(String(block ?? '').trim());
+
 // ---------------------------------------------------------------------------
 // Meter scaling
 // ---------------------------------------------------------------------------
@@ -362,11 +400,48 @@ export function audioDb(raw) {
 export const batteryVolts = (byte) => (byte * 10) / 1000;
 
 // ---------------------------------------------------------------------------
+// Scan
+// ---------------------------------------------------------------------------
+
+/**
+ * A module scans its own band in 100 kHz steps with 1 MHz either side; its
+ * scan holds (width + 2 MHz) / 100 kHz levels, the first 1 MHz below the
+ * band's start. Levels use the RSSI scale.
+ */
+export const SCAN_STEP_KHZ = 100;
+export const SCAN_MARGIN_KHZ = 1000;
+export function moduleScan(block) {
+  const r = blockRange(block);
+  if (!r) return null;
+  return { startKhz: r.startKhz - SCAN_MARGIN_KHZ, stepKhz: SCAN_STEP_KHZ, points: Math.floor((r.widthKhz + 2 * SCAN_MARGIN_KHZ) / SCAN_STEP_KHZ) };
+}
+/** The span shown when no unit is known: every band's range. */
+export const SCAN_DEFAULT = Object.freeze({
+  startKhz: WIDE_BANDS.A1.startKhz - SCAN_MARGIN_KHZ,
+  stepKhz: SCAN_STEP_KHZ,
+  points: (WIDE_BANDS.F1.startKhz + WIDE_BANDS.F1.widthKhz + SCAN_MARGIN_KHZ - (WIDE_BANDS.A1.startKhz - SCAN_MARGIN_KHZ)) / SCAN_STEP_KHZ,
+});
+
+/**
+ * The span covering every given module scan, on one 100 kHz grid:
+ * `{ startKhz, stepKhz, points }`, or null for none.
+ */
+export function scanUnion(scans) {
+  const list = scans.filter(Boolean);
+  if (!list.length) return null;
+  const startKhz = Math.min(...list.map((g) => g.startKhz));
+  const endKhz = Math.max(...list.map((g) => g.startKhz + (g.points - 1) * g.stepKhz));
+  return { startKhz, stepKhz: SCAN_STEP_KHZ, points: Math.round((endKhz - startKhz) / SCAN_STEP_KHZ) + 1 };
+}
+
+// ---------------------------------------------------------------------------
 // Polls
 // ---------------------------------------------------------------------------
 
 export const POLLS = Object.freeze({ rx: 'pollrx', tx: 'polltx', fd: 'pollfd' });
 export const ugPoll = (m) => `pollug(${m})`;
+/** Scan data of a module, asked for by its first channel (1..8). */
+export const sdPoll = (ch) => `pollsd(${ch})`;
 
 /** The base name of a poll, without its index: 'pollug(2)' -> 'pollug'. */
 export const pollBase = (poll) => String(poll).replace(/\(.*$/, '');
@@ -377,6 +452,7 @@ export const BODY_BYTES = Object.freeze({
   polltx: TX_BYTES * CHANNELS,
   pollfd: FD_BYTES,
   pollug: 2,
+  pollsd: 2,
 });
 
 export const pageBytes = (poll) => FAST_BYTES + BODY_BYTES[pollBase(poll)];
@@ -520,7 +596,16 @@ function parseUg(r) {
   return groups;
 }
 
-const BODY_PARSERS = { pollrx: parseRx, polltx: parseTx, pollfd: parseFd, pollug: parseUg };
+/** Scan data: where the samples start in the module's scan (2 bytes, high byte first), then one level byte per 100 kHz. */
+function parseSd(r) {
+  const raw = r.u16be();
+  const start = raw >= 0x8000 ? raw - 0x10000 : raw;
+  const levels = [];
+  while (r.remaining > 0) levels.push(r.u8());
+  return { start, levels };
+}
+
+const BODY_PARSERS = { pollrx: parseRx, polltx: parseTx, pollfd: parseFd, pollug: parseUg, pollsd: parseSd };
 
 /**
  * Parse one page. Returns `{ fast, groupCounters, body }`; `body` is null when
@@ -535,6 +620,7 @@ export function parsePage(poll, hex) {
   if (!parser || r.remaining === 0) return { fast, groupCounters, body: null };
   const body = parser(r);
   if (base === 'pollug') body.module = Number(/\((\d+)\)/.exec(poll)?.[1]) || null;
+  if (base === 'pollsd') body.channel = Number(/\((\d+)\)/.exec(poll)?.[1]) || null;
   return { fast, groupCounters, body };
 }
 
@@ -551,13 +637,34 @@ export const CHANNEL_COMMANDS = Object.freeze({
   pilotBypass: 'rxsqbp',
   audioLevel: 'rxalevel',
   groupTuning: 'rxgrptun',
+  mixTrim: 'rxmixtrim',
+  txStep: 'txstepsize',
+  batteryType: 'txbtype',
+  batteryAlert: 'txbtime',
+  sendToTx: 'txsendset',
 });
 
 /** Per-channel settings the unit takes as the whole eight-value vector. */
-export const VECTOR_COMMANDS = Object.freeze(['compat', 'phase', 'smartNr', 'pilotBypass', 'audioLevel', 'groupTuning']);
+export const VECTOR_COMMANDS = Object.freeze(['compat', 'phase', 'smartNr', 'pilotBypass', 'audioLevel', 'groupTuning', 'mixTrim', 'txStep', 'batteryType', 'batteryAlert']);
 
 /** Module settings, `name(m)=v` or `name(*)={4 values}`. */
-export const MODULE_COMMANDS = Object.freeze({ powered: 'rxpwr' });
+export const MODULE_COMMANDS = Object.freeze({
+  powered: 'rxpwr',
+  mixMode: 'rxmixmode',
+  panelLock: 'rxlocked',
+  backlight: 'rxbl',
+  diversity: 'rxdivmode',
+  talkback: 'rxtben',
+  block606: 'txblock606',
+  scan: 'rxscan',
+  scanInit: 'rxscaninit',
+  userGroup: 'usrgrpfreq',
+});
+
+/** Module settings the unit takes as the whole four-value vector, `name(*)={a,b,c,d}`. */
+export const MODULE_VECTOR_COMMANDS = Object.freeze(['diversity', 'talkback', 'block606']);
+/** Module settings written to one module, `name(m)=v`. */
+export const MODULE_SINGLE_COMMANDS = Object.freeze(['powered', 'mixMode', 'panelLock', 'backlight']);
 
 /** Flat-channel and frame commands. */
 export const FLAT_COMMANDS = Object.freeze({ name: 'rxname', pilotBlock: 'rxpilotblk', description: 'desc', moduleFirmware: 'rxauxver', ready: 'rxready' });

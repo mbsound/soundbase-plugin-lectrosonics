@@ -1235,7 +1235,8 @@
         "meters": true,
         "name": true,
         "frequency": true,
-        "battery": true
+        "battery": true,
+        "spectrumAnalyzer": true
       },
       "traits": {
         "isReceiver": true,
@@ -1523,6 +1524,37 @@
             "bind": "x.lectrosonics.mixMode",
             "label": "Mix",
             "format": "text",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "value",
+            "bind": "x.lectrosonics.mixTrim",
+            "label": "Mix trim",
+            "unit": "dB",
+            "format": "integer",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.talkbackEnable",
+            "label": "Talkback enabled",
+            "tone": "warning",
+            "region": "detail",
+            "visibleWhen": {
+              "bind": "x.lectrosonics.slotPresent"
+            }
+          },
+          {
+            "type": "indicator",
+            "bind": "x.lectrosonics.block606",
+            "label": "Transmitter on block 606",
+            "tone": "warning",
             "region": "detail",
             "visibleWhen": {
               "bind": "x.lectrosonics.slotPresent"
@@ -2778,6 +2810,31 @@
     },
     {
       "key": "x.lectrosonics.userGroupV",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.mixTrim",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.moduleBacklight",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.talkbackEnable",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.batteryAlert",
+      "scope": "channel",
+      "op": "merge"
+    },
+    {
+      "key": "x.lectrosonics.block606",
       "scope": "channel",
       "op": "merge"
     },

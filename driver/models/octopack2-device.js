@@ -7,6 +7,7 @@
 //   'fd'    (fd)            the frame: description, network, versions
 //   'ug'    (groups[])      user groups U and V per module, as group channel indexes
 //   'aux'   (string[])      module firmware per module ('' for an empty slot)
+//   'sd'    ({ channel, start, levels })  a module's scan data, while it scans
 
 import { LecnetDevice } from '../lecnet/device.js';
 import { LecnetError, UNQUOTABLE } from '../lecnet/reply.js';
@@ -19,6 +20,9 @@ const ROTATION = Object.freeze(['pollrx', 'polltx', 'pollrx', 'pollfd']);
 const UG_TRIES = 3;
 
 const emptyGroups = () => Array.from({ length: op.MODULES }, () => ({ U: [], V: [] }));
+
+/** The user groups a module holds, as `usrgrpfreq(m,g)` numbers them. */
+export const USER_GROUPS = Object.freeze({ U: 1, V: 2 });
 
 export const OCTOPACK2_DIALECT = Object.freeze({
   model: op.MODEL,
@@ -156,10 +160,163 @@ export class OctoPack2Device extends LecnetDevice {
   async setVector(ch, key, value) {
     if (!op.VECTOR_COMMANDS.includes(key)) throw new LecnetError(`unknown setting ${key}`);
     await this.fitted(ch);
-    const values = this.state.rx.map((r, i) => currentValue(key, r, this.state.fast[i]));
+    const onTx = TX_KEYS.has(key);
+    if (onTx && !this.state.tx) await this.poll('polltx');
+    if (onTx && !this.state.tx) throw new LecnetError(`the ${op.MODEL} has not reported its transmitter settings; channel ${ch} cannot be set`);
+    const values = this.state.rx.map((r, i) => currentValue(key, r, this.state.fast[i], this.state.tx?.[i]));
     values[ch - 1] = Math.trunc(Number(value));
-    const events = await this.set(op.CHANNEL_COMMANDS[key], '*,*', values, 'pollrx');
+    const events = await this.set(op.CHANNEL_COMMANDS[key], '*,*', values, onTx ? 'polltx' : 'pollrx');
+    return onTx ? events?.tx : events?.rx;
+  }
+
+  /**
+   * A module setting, for the module channel `ch` is on. `key` is one of
+   * MODULE_SINGLE_COMMANDS (sent as `name(m)=v`) or MODULE_VECTOR_COMMANDS
+   * (sent as `name(*)={a,b,c,d}`, the other modules at their current values).
+   * Resolves the read-back pollrx body.
+   */
+  async setModule(ch, key, value) {
+    await this.fitted(ch);
+    const m = op.moduleOf(ch);
+    const v = Math.trunc(Number(value));
+    let events;
+    if (op.MODULE_SINGLE_COMMANDS.includes(key)) {
+      events = await this.set(op.MODULE_COMMANDS[key], m, v, 'pollrx');
+    } else if (op.MODULE_VECTOR_COMMANDS.includes(key)) {
+      if (key === 'block606' && !this.state.tx) await this.poll('polltx');
+      const values = Array.from({ length: op.MODULES }, (_, i) => currentModuleValue(key, this.state.rx[2 * i], this.state.tx?.[2 * i]));
+      values[m - 1] = v;
+      await this.send(`${op.MODULE_COMMANDS[key]}(*)={${values.join(',')}}`);
+      if (key === 'block606') await this.poll('polltx');
+      events = (await this.poll('pollrx'))?.events;
+    } else {
+      throw new LecnetError(`unknown setting ${key}`);
+    }
     return events?.rx;
+  }
+
+  /**
+   * Move a module's transmitters to block 606 or back to the band. Each
+   * channel of the module is kept inside the span its transmitter can reach
+   * and given the pilot block it then needs. Resolves the read-back pollrx body.
+   */
+  async setBlock606(ch, on) {
+    const rx = await this.fitted(ch);
+    if (!op.offersBlock606(rx.block)) throw new LecnetError(`band ${rx.block} cannot use block 606`);
+    await this.setModule(ch, 'block606', on ? 1 : 0);
+    const first = 2 * (op.moduleOf(ch) - 1) + 1;
+    let out = this.state.rx;
+    for (const c of [first, first + 1]) {
+      const r = this.state.rx[c - 1];
+      const t = this.state.tx?.[c - 1];
+      const khz = this.state.fast[c - 1].scanning ? r.frequencyStoredKhz : r.frequencyKhz;
+      const win = op.tuningWindow(r.block, op.tuningStepKhz(r.block, r.groupTuning, t?.stepKhz), t?.block);
+      if (!win || khz == null) continue;
+      const snapped = Math.min(win.maxKhz, Math.max(win.minKhz, Math.round((khz - win.minKhz) / win.stepKhz) * win.stepKhz + win.minKhz));
+      out = (await this.setFrequency(c, snapped)) ?? out;
+    }
+    return out;
+  }
+
+  /**
+   * Send the channel's settings to its transmitter over IR (an SRc module).
+   * Resolves true when the unit took the command.
+   */
+  async sendToTransmitter(ch) {
+    await this.fitted(ch);
+    try {
+      await this.send(`${op.CHANNEL_COMMANDS.sendToTx}(${op.moduleOf(ch)},${op.subOf(ch)})`);
+      return true;
+    } catch (err) {
+      if (err instanceof LecnetError) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Replace user group U or V of the module channel `ch` is on, as kHz.
+   * Resolves every module's groups as read back.
+   */
+  async setUserGroup(ch, letter, frequencies) {
+    const rx = await this.fitted(ch);
+    const g = USER_GROUPS[letter];
+    if (!g) throw new LecnetError(`group ${letter} is not a user group`);
+    if (frequencies.length > op.UG_MAX_ENTRIES) throw new LecnetError(`a user group holds at most ${op.UG_MAX_ENTRIES} frequencies`);
+    const indexes = frequencies.map((khz) => {
+      const idx = op.groupKhzToIndex(khz, rx.block);
+      if (idx == null) throw new LecnetError(`${khz / 1000} MHz is outside band ${rx.block} of slot ${op.moduleOf(ch)}`);
+      return idx;
+    });
+    const m = op.moduleOf(ch);
+    await this.send(`${op.MODULE_COMMANDS.userGroup}(${m},${g})=$${op.groupWire(indexes)}`);
+    return (await this.poll(op.ugPoll(m)))?.events?.ug ?? this.state.ug;
+  }
+
+  // --- scan -----------------------------------------------------------------
+
+  /** The modules that can scan: fitted, powered, on a band this driver knows. */
+  scanModules() {
+    const out = [];
+    for (let m = 1; m <= op.MODULES; m++) {
+      const f = this.state.fast?.[2 * (m - 1)];
+      const r = this.state.rx?.[2 * (m - 1)];
+      if (f?.present && f.powered && op.moduleScan(r?.block)) out.push(m);
+    }
+    return out;
+  }
+
+  /** The span the scan covers: every module that can scan, on one 100 kHz grid. */
+  scanGeometry() {
+    return op.scanUnion(this.scanModules().map((m) => op.moduleScan(this.state.rx[2 * (m - 1)].block))) ?? op.SCAN_DEFAULT;
+  }
+
+  /** Clear each module's scan and start every module that can scan. Their receivers go off air. */
+  async startScan() {
+    const modules = this.scanModules();
+    if (!modules.length) throw new LecnetError(`the ${op.MODEL} has no powered receiver module to scan with`);
+    for (const m of modules) await this.send(`${op.MODULE_COMMANDS.scanInit}(${m})=1`);
+    const on = Array.from({ length: op.MODULES }, (_, i) => (modules.includes(i + 1) ? 1 : 0));
+    await this.send(`${op.MODULE_COMMANDS.scan}(*)={${on.join(',')}}`);
+    this.scanBuffers = new Map(
+      modules.map((m) => {
+        const block = this.state.rx[2 * (m - 1)].block;
+        return [m, { block, levels: new Array(op.moduleScan(block).points).fill(0) }];
+      }),
+    );
+  }
+
+  /** Stop every module's scan; the receivers return to their frequencies. */
+  async stopScan() {
+    this.scanBuffers = null;
+    await this.send(`${op.MODULE_COMMANDS.scan}(*)={${new Array(op.MODULES).fill(0).join(',')}}`);
+  }
+
+  /**
+   * Read what each scanning module has added since the last read and return
+   * the levels over `scanGeometry()`, raw (RSSI scale); points no module
+   * covers, or not scanned yet, are 0. Where two modules overlap the higher
+   * level is kept.
+   */
+  async readScan() {
+    if (!this.scanBuffers) throw new LecnetError(`the ${op.MODEL} is not scanning`);
+    for (const [m, buf] of this.scanBuffers) {
+      const parsed = await this.poll(op.sdPoll(2 * (m - 1) + 1));
+      const sd = parsed?.events?.sd;
+      if (!sd) continue;
+      const size = buf.levels.length;
+      if (sd.start < 0 || sd.start >= size) continue;
+      sd.levels.forEach((b, k) => (buf.levels[(sd.start + k) % size] = b));
+    }
+    const geo = op.scanUnion([...this.scanBuffers.values()].map((b) => op.moduleScan(b.block)));
+    const out = new Array(geo.points).fill(0);
+    for (const buf of this.scanBuffers.values()) {
+      const g = op.moduleScan(buf.block);
+      buf.levels.forEach((b, k) => {
+        const i = Math.round((g.startKhz + k * g.stepKhz - geo.startKhz) / geo.stepKhz);
+        if (i >= 0 && i < out.length && b > out[i]) out[i] = b;
+      });
+    }
+    return out;
   }
 
   /** Power a channel's module on or off; both its channels follow. Resolves the read-back pollrx body. */
@@ -185,8 +342,31 @@ export class OctoPack2Device extends LecnetDevice {
   }
 }
 
-function currentValue(key, rx, fast) {
+const TX_KEYS = new Set(['txStep', 'batteryType']);
+
+function currentModuleValue(key, rx, tx) {
   switch (key) {
+    case 'diversity':
+      return rx.diversityMode ?? 0;
+    case 'talkback':
+      return rx.talkbackEnable ? 1 : 0;
+    case 'block606':
+      return tx?.block === '606' ? 1 : 0;
+    default:
+      throw new LecnetError(`no current value for ${key}`);
+  }
+}
+
+function currentValue(key, rx, fast, tx) {
+  switch (key) {
+    case 'mixTrim':
+      return rx.mixTrim;
+    case 'batteryAlert':
+      return rx.batteryAlertMin;
+    case 'txStep':
+      return op.txStepWire(tx?.stepKhz);
+    case 'batteryType':
+      return tx?.batteryType ?? 0;
     case 'compat':
       return rx.compat;
     case 'smartNr':

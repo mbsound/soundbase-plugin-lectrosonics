@@ -25,13 +25,13 @@ export function defaultState() {
     powered: d != null,
     diversityMode: 0,
     mixMode: 0,
-    mixTrim: 0,
     panelLock: false,
     backlight: 1,
     talkbackEnable: false,
     groupCounter: m,
     groups: { U: m === 0 ? [80, 1200] : [], V: [] },
     scanning: false,
+    scanCursor: 0,
   }));
   const channels = [];
   for (let i = 0; i < op.CHANNELS; i++) {
@@ -54,6 +54,7 @@ export function defaultState() {
         phaseInverted: false,
         pilotBypass: false,
         batteryAlertMin: 120,
+        mixTrim: 0,
       },
       fast: {
         link: d != null && i !== 5,
@@ -143,7 +144,7 @@ function writeRx(w, s) {
     w.s16le(r.pilotBlock);
     w.s16le(r.pilotBlock);
     w.u8(mod.mixMode);
-    w.u8(mod.mixTrim);
+    w.u8(r.mixTrim);
   });
 }
 
@@ -181,12 +182,44 @@ function writeUg(w, s, m) {
   }
 }
 
+/** How many scan levels one pollsd page carries. */
+export const SD_CHUNK = 64;
+
+/**
+ * A module's simulated scan level at `khz`: a noise floor, with a carrier at
+ * each of the frame's tuned frequencies.
+ */
+export function scanLevel(s, khz) {
+  let level = 20 + ((khz / 100) % 7);
+  for (const [i, ch] of s.channels.entries()) {
+    const mod = s.modules[moduleOfIndex(i)];
+    const r = op.blockRange(mod.block);
+    if (!mod.present || !r) continue;
+    const f = ch.rx.chanIndex * 25 + r.startKhz;
+    const d = Math.abs(khz - f);
+    if (d <= 300) level = Math.max(level, 180 - d / 3);
+  }
+  return Math.round(level);
+}
+
+/** The next chunk of module m's scan: where it starts, then the levels. */
+function writeSd(w, s, m) {
+  const mod = s.modules[m - 1];
+  const g = op.moduleScan(mod.block);
+  const start = mod.scanCursor % g.points;
+  const count = Math.min(SD_CHUNK, g.points);
+  w.u16be(start);
+  for (let k = 0; k < count; k++) w.u8(scanLevel(s, g.startKhz + ((start + k) % g.points) * g.stepKhz));
+  mod.scanCursor = (start + count) % g.points;
+}
+
 /** A page as the unit sends it. `poll` may carry an index, e.g. 'pollug(2)'. */
 export function buildPage(poll, s) {
   const w = new HexWriter();
   writeFast(w, s);
   const base = op.pollBase(poll);
   if (base === 'pollug') writeUg(w, s, Number(/\((\d+)\)/.exec(poll)?.[1]));
+  else if (base === 'pollsd') writeSd(w, s, moduleOfIndex(Number(/\((\d+)\)/.exec(poll)?.[1]) - 1) + 1);
   else ({ pollrx: writeRx, polltx: writeTx, pollfd: writeFd })[base]?.(w, s);
   return w.toHex();
 }
@@ -194,6 +227,7 @@ export function buildPage(poll, s) {
 // --- the server ---------------------------------------------------------------
 
 const isInt = (v) => /^-?\d+$/.test(String(v).trim());
+const ACTION_RE = /^([a-z0-9_]+)\(([^)]*)\)$/i;
 
 export class FakeOctoPack2 extends FakeLecnet {
   constructor(state = defaultState()) {
@@ -222,11 +256,19 @@ export class FakeOctoPack2 extends FakeLecnet {
         if (!Number.isInteger(mod) || mod < 1 || mod > op.MODULES) return 'ERROR';
         return `OK $${buildPage(`pollug(${mod})`, this.state)}`;
       }
+      if (poll === 'pollsd') {
+        const ch = Number(m[2]);
+        if (!Number.isInteger(ch) || ch < 1 || ch > op.CHANNELS) return 'ERROR';
+        const mod = this.state.modules[moduleOfIndex(ch - 1)];
+        if (!mod.present || !mod.powered || !mod.scanning) return 'ERROR';
+        return `OK $${buildPage(`pollsd(${ch})`, this.state)}`;
+      }
       if (m[2] != null || !['pollrx', 'polltx', 'pollfd'].includes(poll)) return 'ERROR';
       return `OK $${buildPage(poll, this.state)}`;
     }
     if ((m = QUERY_RE.exec(line))) return this.query(m[1].toLowerCase(), m[2]);
     if ((m = SET_RE.exec(line))) return this.set(m[1].toLowerCase(), m[2], m[3]) ? 'OK' : 'ERROR';
+    if ((m = ACTION_RE.exec(line))) return this.action(m[1].toLowerCase(), m[2]) ? 'OK' : 'ERROR';
     return 'ERROR';
   }
 
@@ -252,6 +294,45 @@ export class FakeOctoPack2 extends FakeLecnet {
       default:
         return 'ERROR';
     }
+  }
+
+  /** A command with no value: `txsendset(m,s)` sends a channel's settings to its transmitter. */
+  action(name, index) {
+    if (name !== 'txsendset') return false;
+    const mm = /^([1-4]),([12])$/.exec(String(index).replace(/\s/g, ''));
+    if (!mm) return false;
+    const mod = this.state.modules[Number(mm[1]) - 1];
+    if (!mod.present || !mod.powered || op.moduleType(mod.block) !== op.MODULE_TYPES.SRC) return false;
+    this.sent = [...(this.sent ?? []), `${mm[1]},${mm[2]}`];
+    return true;
+  }
+
+  /**
+   * Module targets: `m` -> [one module], `*` -> all four. Returns [{ m, raw }]
+   * (m 0-based) or null when the form or the count is wrong.
+   */
+  moduleTargets(index, raw, { vectorOnly = false } = {}) {
+    const idx = String(index ?? '').replace(/\s/g, '');
+    if (idx === '*') {
+      const values = parseList(raw);
+      if (values.length !== op.MODULES) return null;
+      return values.map((v, m) => ({ m, raw: v }));
+    }
+    if (vectorOnly || !/^[1-4]$/.test(idx)) return null;
+    const m = Number(idx) - 1;
+    if (!this.state.modules[m].present) return null;
+    return [{ m, raw: unquote(raw) }];
+  }
+
+  /** Apply `fn(module, value, m)` to every fitted target after checking each value with `ok`. */
+  applyModules(index, raw, ok, fn, opts) {
+    const targets = this.moduleTargets(index, raw, opts);
+    if (!targets) return false;
+    if (targets.some((t) => !isInt(t.raw))) return false;
+    const fitted = targets.filter((t) => this.state.modules[t.m].present);
+    if (fitted.some((t) => !ok(Number(t.raw), t.m))) return false;
+    for (const t of fitted) fn(this.state.modules[t.m], Number(t.raw), t.m);
+    return true;
   }
 
   /**
@@ -345,6 +426,73 @@ export class FakeOctoPack2 extends FakeLecnet {
         const v = unquote(raw);
         if (!/^[1-4]$/.test(String(index)) || !mod.present || !isInt(v) || !bit(Number(v))) return false;
         mod.powered = Number(v) === 1;
+        return true;
+      }
+      case 'rxmixtrim':
+        return this.applyChannels(index, raw, (v) => v >= 0 && v <= -op.MIX_TRIM.min, (c, v) => (c.rx.mixTrim = v));
+      case 'txstepsize':
+        return this.applyChannels(index, raw, bit, (c, v) => (c.tx.stepKhz = v === 1 ? 25 : 100));
+      case 'txbtype':
+        return this.applyChannels(index, raw, (v) => v >= 0 && v < op.BATTERY_TYPES.length, (c, v) => (c.tx.batteryType = v));
+      case 'txbtime':
+        return this.applyChannels(index, raw, (v) => v >= 0 && v <= op.BATTERY_ALERT_MAX_MIN, (c, v) => (c.rx.batteryAlertMin = v));
+      case 'rxmixmode':
+        return this.applyModules(index, raw, (v) => v >= 0 && v < op.MIX_MODES.length, (mod, v) => (mod.mixMode = v));
+      case 'rxlocked':
+        return this.applyModules(index, raw, bit, (mod, v) => (mod.panelLock = v === 1));
+      case 'rxbl':
+        return this.applyModules(index, raw, (v) => v >= 0 && v < op.BACKLIGHT.length, (mod, v) => (mod.backlight = v));
+      case 'rxdivmode':
+        return this.applyModules(index, raw, bit, (mod, v) => (mod.diversityMode = v), { vectorOnly: true });
+      case 'rxtben':
+        return this.applyModules(
+          index,
+          raw,
+          (v, m) => bit(v) && (v === 0 || (op.moduleType(s.modules[m].block) === op.MODULE_TYPES.SRC && s.channels[2 * m].rx.compat === 4)),
+          (mod, v) => (mod.talkbackEnable = v === 1),
+          { vectorOnly: true },
+        );
+      case 'txblock606':
+        return this.applyModules(
+          index,
+          raw,
+          (v, m) => bit(v) && (v === 0 || op.offersBlock606(s.modules[m].block)),
+          (mod, v, m) => {
+            if (!op.offersBlock606(mod.block)) return;
+            for (const i of [2 * m, 2 * m + 1]) s.channels[i].tx.block = v === 1 ? '606' : mod.block;
+          },
+          { vectorOnly: true },
+        );
+      case 'rxscan':
+        return this.applyModules(
+          index,
+          raw,
+          (v, m) => bit(v) && (v === 0 || s.modules[m].powered),
+          (mod, v) => (mod.scanning = v === 1),
+          { vectorOnly: true },
+        );
+      case 'rxscaninit': {
+        if (!/^[1-4]$/.test(String(index)) || unquote(raw) !== '1') return false;
+        const mod = s.modules[Number(index) - 1];
+        if (!mod.present) return false;
+        mod.scanCursor = 0;
+        return true;
+      }
+      case 'usrgrpfreq': {
+        const mm = /^([1-4]),([12])$/.exec(String(index ?? '').replace(/\s/g, ''));
+        const hex = /^\$([0-9A-F]*)$/i.exec(String(raw).trim());
+        if (!mm || !hex || hex[1].length < 2 || hex[1].length % 2) return false;
+        const mod = s.modules[Number(mm[1]) - 1];
+        if (!mod.present) return false;
+        const bytes = Buffer.from(hex[1], 'hex');
+        const count = bytes[0];
+        if (count > op.UG_MAX_ENTRIES || bytes.length !== 1 + 2 * count) return false;
+        const r = op.blockRange(mod.block);
+        const entries = [];
+        for (let k = 0; k < count; k++) entries.push(bytes.readUInt16LE(1 + 2 * k));
+        if (entries.some((idx) => op.groupIndexToKhz(idx, mod.block) == null || op.groupIndexToKhz(idx, mod.block) >= r.startKhz + r.widthKhz)) return false;
+        mod.groups[mm[2] === '1' ? 'U' : 'V'] = entries;
+        mod.groupCounter += 1;
         return true;
       }
       case 'rxname': {

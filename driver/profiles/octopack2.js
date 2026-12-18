@@ -14,6 +14,7 @@ import {
   COMMON_STATE_KEYS,
   COMMON_DEVICE_KEYS,
   channelKeys,
+  deviceKeys,
   channelNameRule,
   deviceLayout,
   perChannel,
@@ -29,6 +30,14 @@ import {
 
 const KEY = 'octopack2';
 const PHASE = ['Normal', 'Inverted'];
+const READY = '—';
+const SEND_TO_TX = 'Send settings to transmitter';
+const IR_OPTIONS = [READY, SEND_TO_TX];
+const TIMER_TYPES = op.BATTERY_TYPES.filter((_, i) => op.isTimerBattery(i));
+const clockTime = () => new Date().toTimeString().slice(0, 5);
+const readOnly = (id, label, key, value, extra = {}) => ({ id, access: 'readOnly', label, stateBinding: { key }, value, ...extra });
+/** A 409 for what the channel's module cannot do as it stands. */
+const refused = (msg) => new HttpError(409, 'not_offered', msg);
 
 function batteryWarning(f) {
   if (f.battWorst) return 'Critical';
@@ -91,7 +100,11 @@ export function reportRx(emit, rx, fast) {
   emit(X('groupTuning'), perChannel(rx, (r, i) => (fitted(i) ? op.groupTuningLabel(r.groupTuning, r.block) : '')));
   emit(X('diversityMode'), perChannel(rx, (r, i) => op.DIVERSITY_MODES[moduleRx(rx, i).diversityMode] ?? ''));
   emit(X('mixMode'), perChannel(rx, (r) => op.MIX_MODES[r.mixMode] ?? String(r.mixMode)));
+  emit(X('mixTrim'), perChannel(rx, (r) => (r.mixTrim ? -r.mixTrim : 0)));
   emit(X('modulePanelLock'), perChannel(rx, (r, i) => !!fast?.[i]?.present && r.panelLock));
+  emit(X('moduleBacklight'), perChannel(rx, (r, i) => (fast?.[i]?.present ? (op.BACKLIGHT[r.backlight] ?? '') : '')));
+  emit(X('talkbackEnable'), perChannel(rx, (r, i) => !!fast?.[i]?.present && !!moduleRx(rx, i).talkbackEnable));
+  emit(X('batteryAlert'), perChannel(rx, (r) => r.batteryAlertMin));
 }
 
 /**
@@ -128,12 +141,32 @@ export function reportTx(emit, tx, fast) {
   emit(X('txBlock'), perChannel(tx, (t, i) => (present(i) ? t.block : '')));
   emit(X('batteryType'), perChannel(tx, (t, i) => (present(i) ? (op.BATTERY_TYPES[t.batteryType] ?? String(t.batteryType)) : '')));
   emit(X('txStepSize'), perChannel(tx, (t, i) => (present(i) ? `${t.stepKhz} kHz` : '')));
+  emit(X('block606'), perChannel(tx, (t, i) => present(i) && t.block === '606'));
 }
 
 export function reportFd(emit, fd) {
   emit('deviceName', fd.description);
   emit(X('ipAddress'), fd.ip);
   emit(X('macAddress'), fd.mac);
+  emit(X('dhcp'), fd.dhcp);
+  emit(X('netmask'), fd.netmask);
+  emit(X('gateway'), fd.gateway);
+  emit(X('tcpPort'), fd.tcpPort);
+}
+
+/** "512.125, 518.55 527.3" -> kHz on the 25 kHz grid of the module's band; throws on anything else. */
+export function parseGroupList(text, block) {
+  const tokens = String(text ?? '').split(/[,;\s]+/).filter(Boolean);
+  if (tokens.length > op.UG_MAX_ENTRIES) throw new HttpError(400, 'bad_request', `a user group holds at most ${op.UG_MAX_ENTRIES} frequencies; ${tokens.length} were given`);
+  const win = op.tuningWindow(block, 25);
+  const out = [];
+  for (const t of tokens) {
+    const mhz = Number(t);
+    if (!Number.isFinite(mhz)) throw new HttpError(400, 'bad_request', `"${t}" is not a frequency in MHz`);
+    const khz = snapKhz(mhz * 1000, win);
+    if (!out.includes(khz)) out.push(khz);
+  }
+  return out;
 }
 
 // User groups are held per module as group channel indexes; they are shown in
@@ -189,7 +222,15 @@ const CHANNEL_KEYS = ['modeShort',
   'userGroupV',
   'groupChannel',
   'groupEntry',
+  'mixTrim',
+  'moduleBacklight',
+  'talkbackEnable',
+  'batteryAlert',
+  'block606',
+  'irSync',
+  'irSyncResult',
 ];
+const DEVICE_KEYS = ['dhcp', 'netmask', 'gateway', 'tcpPort', 'allowScan'];
 
 const fittedOnly = { bind: X('slotPresent') };
 
@@ -198,7 +239,7 @@ const PRODUCT = {
   manufacturer: MANUFACTURER,
   model: { id: KEY, name: 'OctoPack2', displayName: 'Lectrosonics OctoPack2' },
   family: { id: 'lectrosonics-octopack2', name: 'OctoPack2' },
-  capabilities: { meters: true, name: true, frequency: true, battery: true },
+  capabilities: { meters: true, name: true, frequency: true, battery: true, spectrumAnalyzer: true },
   traits: { isReceiver: true, isRackDevice: true, channelCount: op.CHANNELS },
   channelName: channelNameRule(op.NAME_MAX),
   layout: {
@@ -234,6 +275,9 @@ const PRODUCT = {
       { type: 'value', bind: X('userGroupV'), label: 'User group V', format: 'text', region: 'detail', visibleWhen: fittedOnly },
       { type: 'value', bind: X('diversityMode'), label: 'Diversity', format: 'text', region: 'detail', visibleWhen: fittedOnly },
       { type: 'value', bind: X('mixMode'), label: 'Mix', format: 'text', region: 'detail', visibleWhen: fittedOnly },
+      { type: 'value', bind: X('mixTrim'), label: 'Mix trim', unit: 'dB', format: 'integer', region: 'detail', visibleWhen: fittedOnly },
+      { type: 'indicator', bind: X('talkbackEnable'), label: 'Talkback enabled', tone: 'warning', region: 'detail', visibleWhen: fittedOnly },
+      { type: 'indicator', bind: X('block606'), label: 'Transmitter on block 606', tone: 'warning', region: 'detail', visibleWhen: fittedOnly },
       { type: 'indicator', bind: X('talkbackActive'), label: 'Talkback', tone: 'warning', region: 'detail', visibleWhen: fittedOnly },
       { type: 'indicator', bind: X('scanning'), label: 'Scanning', tone: 'warning', region: 'detail', visibleWhen: fittedOnly },
       { type: 'indicator', bind: X('modulePanelLock'), label: 'Module panel locked', tone: 'warning', region: 'detail', visibleWhen: fittedOnly },
@@ -255,7 +299,20 @@ export default {
   channels: op.CHANNELS,
   manifest: {
     product: PRODUCT,
-    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS],
+    stateKeys: [...COMMON_STATE_KEYS, ...channelKeys(...CHANNEL_KEYS), ...COMMON_DEVICE_KEYS, ...deviceKeys(...DEVICE_KEYS)],
+  },
+
+  /**
+   * The unit's own scan: every powered module sweeps its band, and the
+   * spectrum view shows them side by side on one 100 kHz grid. The scanning
+   * modules' receivers carry no audio meanwhile.
+   */
+  scan: {
+    geometry: (d) => (d ? d.scanGeometry() : op.SCAN_DEFAULT),
+    sweepTimeMs: 3000,
+    start: (d) => d.startScan(),
+    stop: (d) => d.stopScan(),
+    read: async (d) => (await d.readScan()).map(op.rssiToDbm),
   },
 
   createDevice: ({ host, port }) => new OctoPack2Device({ host, port }),
@@ -286,11 +343,19 @@ export default {
     if (ug) reportUg(emit, ug, rx);
     reportGroups(emit, rx, fast, ug);
     if (aux) reportAux(emit, aux);
+    emit(X('irSync'), perChannel(Array.from({ length: op.CHANNELS }), () => READY));
+    emit(X('irSyncResult'), perChannel(Array.from({ length: op.CHANNELS }), () => ''));
   },
 
   propertyGroups: [
-    { id: 'receiver', label: 'Receiver' },
-    { id: 'audio', label: 'Audio' },
+    { id: 'receiver', label: 'Receiver', collapsed: true },
+    { id: 'audio', label: 'Audio', collapsed: true },
+    { id: 'transmitter', label: 'Transmitter', collapsed: true },
+    { id: 'irSync', label: 'IR sync', collapsed: true },
+    { id: 'groupEdit', label: 'Tuning groups', collapsed: true },
+    { id: 'frontPanel', label: 'Front panel', collapsed: true },
+    { id: 'scan', label: 'Scan', collapsed: true },
+    { id: 'network', label: 'Network', collapsed: true },
   ],
 
   properties(d) {
@@ -318,18 +383,50 @@ export default {
         }
       });
     }
+    const srcOnly = { property: 'moduleType', in: [op.MODULE_TYPES.SRC] };
+    const ch = (id, label, value, key, group, extra = {}) => chProp(id, label, value, key, { group, ...extra });
+    const ro = (id, label, key, value, scope, group, extra = {}) => ({ ...readOnly(id, label, key, value), scope, group, ...extra });
     return [
       devProp('deviceName', 'Unit description', { type: 'string', maxLength: op.DESC_MAX }, 'deviceName'),
       chProp('channelName', 'Receiver name', { type: 'string', maxLength: op.NAME_MAX }, 'channelName'),
       chProp('frequency', 'Frequency', { type: 'number', min: op.TUNING_LIMITS.minKhz / 1000, max: op.TUNING_LIMITS.maxKhz / 1000, step: 0.025, unit: 'MHz' }, 'frequency'),
+      { ...readOnly('groupPreset', 'Group preset', X('groupChannel'), { type: 'string' }), scope: 'channel', visibleWhen: { property: 'groupTuning', in: [...GROUP_LETTERS] } },
       // Group tuning, then its list, first in the section so the two always share a row
       ...groupProps,
-      chProp('powered', 'Module powered (both channels of the slot)', { type: 'boolean' }, X('powered'), { group: 'receiver' }),
-      chProp('mode', 'Compatibility mode', { type: 'enum', options: [...op.COMPAT_LABELS] }, X('mode'), { group: 'receiver' }),
-      chProp('pilotSquelchBypass', 'Pilot squelch bypass', { type: 'boolean' }, X('pilotSquelchBypass'), { group: 'receiver' }),
-      chProp('audioLevel', 'Audio output level', { type: 'number', min: op.AUDIO_LEVEL.min, max: op.AUDIO_LEVEL.max, step: 1, unit: 'dBu' }, X('audioLevel'), { group: 'audio' }),
-      chProp('smartNr', 'Smart noise reduction', { type: 'enum', options: [...op.SMART_NR] }, X('smartNr'), { group: 'audio' }),
-      chProp('phase', 'Audio phase', { type: 'enum', options: PHASE }, X('phase'), { group: 'audio' }),
+      ro('moduleType', 'Module', X('moduleType'), { type: 'string' }, 'channel', 'receiver'),
+      ro('moduleBand', 'Band', X('moduleBand'), { type: 'string' }, 'channel', 'receiver'),
+      ch('powered', 'Module powered (both channels of the slot)', { type: 'boolean' }, X('powered'), 'receiver'),
+      ch('mode', 'Compatibility mode', { type: 'enum', options: [...op.COMPAT_LABELS] }, X('mode'), 'receiver'),
+      ch('pilotSquelchBypass', 'Pilot squelch bypass', { type: 'boolean' }, X('pilotSquelchBypass'), 'receiver'),
+      ch('diversityMode', 'Diversity (Ratio joins the slot\'s two channels)', { type: 'enum', options: [...op.DIVERSITY_MODES] }, X('diversityMode'), 'receiver'),
+      ch('talkbackEnable', 'Talkback (Digital Hybrid; the slot\'s second channel carries it)', { type: 'boolean' }, X('talkbackEnable'), 'receiver', { visibleWhen: srcOnly }),
+      ch('audioLevel', 'Audio output level', { type: 'number', min: op.AUDIO_LEVEL.min, max: op.AUDIO_LEVEL.max, step: 1, unit: 'dBu' }, X('audioLevel'), 'audio'),
+      ch('smartNr', 'Smart noise reduction', { type: 'enum', options: [...op.SMART_NR] }, X('smartNr'), 'audio'),
+      ch('phase', 'Audio phase', { type: 'enum', options: PHASE }, X('phase'), 'audio'),
+      ch('mixMode', 'Output mix (both channels of the slot)', { type: 'enum', options: [...op.MIX_MODES] }, X('mixMode'), 'audio'),
+      ch('mixTrim', 'Mix trim', { type: 'number', min: op.MIX_TRIM.min, max: op.MIX_TRIM.max, step: 1, unit: 'dB' }, X('mixTrim'), 'audio'),
+      ch('batteryType', 'Transmitter battery', { type: 'enum', options: [...op.BATTERY_TYPES] }, X('batteryType'), 'transmitter'),
+      ch('batteryAlert', 'Battery timer alert', { type: 'number', min: 0, max: op.BATTERY_ALERT_MAX_MIN, step: 1, unit: 'min' }, X('batteryAlert'), 'transmitter', {
+        visibleWhen: { property: 'batteryType', in: TIMER_TYPES },
+      }),
+      ch('txStepSize', 'Transmitter step size', { type: 'enum', options: [...op.TX_STEPS] }, X('txStepSize'), 'transmitter', { visibleWhen: srcOnly }),
+      ch('block606', 'Transmitter on block 606 (both channels of the slot)', { type: 'boolean' }, X('block606'), 'transmitter', {
+        visibleWhen: { property: 'moduleBand', in: [...op.BLOCK606_BANDS] },
+      }),
+      ch('irSync', "IR sync (hold the transmitter to the module's IR port)", { type: 'enum', options: IR_OPTIONS }, X('irSync'), 'irSync', { visibleWhen: srcOnly }),
+      ro('irSyncResult', 'Last IR sync', X('irSyncResult'), { type: 'string' }, 'channel', 'irSync', { visibleWhen: srcOnly }),
+      ch('userGroupU', `Group U frequencies (MHz, comma-separated, up to ${op.UG_MAX_ENTRIES}; both channels of the slot)`, { type: 'string' }, X('userGroupU'), 'groupEdit'),
+      ch('userGroupV', `Group V frequencies (MHz, comma-separated, up to ${op.UG_MAX_ENTRIES}; both channels of the slot)`, { type: 'string' }, X('userGroupV'), 'groupEdit'),
+      ch('modulePanelLock', "Lock the module's front panel", { type: 'boolean' }, X('modulePanelLock'), 'frontPanel'),
+      ch('backlight', 'Module backlight', { type: 'enum', options: [...op.BACKLIGHT] }, X('moduleBacklight'), 'frontPanel'),
+      devProp('allowScan', 'Allow scanning (every powered module stops receiving while a scan runs)', { type: 'boolean' }, X('allowScan'), { group: 'scan' }),
+      // network: shown, not changed here (a change needs a restart and can take the unit off the network)
+      ro('dhcp', 'DHCP', X('dhcp'), { type: 'boolean' }, 'device', 'network'),
+      ro('ipAddress', 'IP address', X('ipAddress'), { type: 'string', format: 'ipv4' }, 'device', 'network'),
+      ro('netmask', 'Netmask', X('netmask'), { type: 'string', format: 'subnetMask' }, 'device', 'network'),
+      ro('gateway', 'Default gateway', X('gateway'), { type: 'string', format: 'ipv4' }, 'device', 'network'),
+      ro('tcpPort', 'TCP port', X('tcpPort'), { type: 'number' }, 'device', 'network'),
+      ro('macAddress', 'MAC address', X('macAddress'), { type: 'string' }, 'device', 'network'),
     ];
   },
 
@@ -340,6 +437,22 @@ export default {
       reportRx(emit, rx, d.state.fast);
       reportGroups(emit, rx, d.state.fast, d.state.ug);
       if (d.state.fast) reportFast(emit, d.state.fast, d.state.tx);
+    };
+    const reportT = (tx) => {
+      if (tx) reportTx(emit, tx, d.state.fast);
+    };
+    // the channel's module must be an SRc for these
+    const needSrc = async (ch, what) => {
+      const rx = await d.fitted(ch);
+      if (op.moduleType(rx.block) !== op.MODULE_TYPES.SRC) throw refused(`${what} is for an SRc module; slot ${op.moduleOf(ch)} holds an ${op.moduleType(rx.block)} on block ${rx.block}`);
+      return rx;
+    };
+    // after a coarser step, a frequency off the 100 kHz grid moves down onto it, as the unit's panel does
+    const onto100 = async (ch) => {
+      const r = d.state.rx[ch - 1];
+      const khz = d.state.fast[ch - 1].scanning ? r.frequencyStoredKhz : r.frequencyKhz;
+      if (khz != null && khz % 100 !== 0) return d.setFrequency(ch, Math.floor(khz / 100) * 100);
+      return d.state.rx;
     };
     switch (command.propertyId) {
       case 'deviceName': {
@@ -380,7 +493,11 @@ export default {
           v.option(op.SRB_GROUP_TUNING);
           throw notOffered(`${command.value} is not a group of the ${op.moduleType(rx.block)} module on channel ${ch}`);
         }
-        return report(await d.setVector(ch, 'groupTuning', list.indexOf(command.value)));
+        const code = list.indexOf(command.value);
+        const after = await d.setVector(ch, 'groupTuning', code);
+        // an SRb leaving Fine Tune is back on 100 kHz steps
+        if (op.moduleType(rx.block) === op.MODULE_TYPES.SRB && code !== 1) return report(await onto100(ch));
+        return report(after);
       }
       case 'groupEntryA':
       case 'groupEntryB':
@@ -397,6 +514,23 @@ export default {
         const ch = v.channel();
         return report(await d.setVector(ch, 'pilotBypass', v.bool() ? 1 : 0));
       }
+      case 'diversityMode': {
+        const ch = v.channel();
+        const mode = v.option(op.DIVERSITY_MODES);
+        await d.fitted(ch);
+        if (d.state.fast[ch - 1].scanning) throw refused(`slot ${op.moduleOf(ch)} is scanning; stop the scan before changing its diversity`);
+        return report(await d.setModule(ch, 'diversity', mode));
+      }
+      case 'talkbackEnable': {
+        const ch = v.channel();
+        const on = v.bool();
+        await needSrc(ch, 'Talkback enable');
+        const first = d.state.rx[2 * (op.moduleOf(ch) - 1)];
+        if (on && !first.talkbackAvailable) {
+          throw refused(`talkback needs Digital Hybrid mode on channel ${2 * op.moduleOf(ch) - 1}; it is in ${op.compatLabel(first.compat, first.block)}`);
+        }
+        return report(await d.setModule(ch, 'talkback', on ? 1 : 0));
+      }
       case 'audioLevel': {
         const ch = v.channel();
         return report(await d.setVector(ch, 'audioLevel', clamp(Math.round(v.num()), op.AUDIO_LEVEL.min, op.AUDIO_LEVEL.max)));
@@ -408,6 +542,68 @@ export default {
       case 'phase': {
         const ch = v.channel();
         return report(await d.setVector(ch, 'phase', v.option(PHASE)));
+      }
+      case 'mixMode': {
+        const ch = v.channel();
+        return report(await d.setModule(ch, 'mixMode', v.option(op.MIX_MODES)));
+      }
+      case 'mixTrim': {
+        const ch = v.channel();
+        return report(await d.setVector(ch, 'mixTrim', -clamp(Math.round(v.num()), op.MIX_TRIM.min, op.MIX_TRIM.max)));
+      }
+      case 'batteryType': {
+        const ch = v.channel();
+        return reportT(await d.setVector(ch, 'batteryType', v.option(op.BATTERY_TYPES)));
+      }
+      case 'batteryAlert': {
+        const ch = v.channel();
+        return report(await d.setVector(ch, 'batteryAlert', clamp(Math.round(v.num()), 0, op.BATTERY_ALERT_MAX_MIN)));
+      }
+      case 'txStepSize': {
+        const ch = v.channel();
+        const khz = v.option(op.TX_STEPS) === 0 ? 25 : 100;
+        await needSrc(ch, 'Transmitter step size');
+        reportT(await d.setVector(ch, 'txStep', op.txStepWire(khz)));
+        if (khz === 100) return report(await onto100(ch));
+        return undefined;
+      }
+      case 'block606': {
+        const ch = v.channel();
+        const on = v.bool();
+        const rx = await needSrc(ch, 'Block 606');
+        if (!op.offersBlock606(rx.block)) throw refused(`block 606 is offered on bands ${op.BLOCK606_BANDS.join(', ')}; slot ${op.moduleOf(ch)} is on ${rx.block}`);
+        const out = await d.setBlock606(ch, on);
+        reportT(d.state.tx);
+        return report(out);
+      }
+      case 'irSync': {
+        const ch = v.channel();
+        const action = IR_OPTIONS[v.option(IR_OPTIONS)];
+        if (action === READY) return undefined;
+        await needSrc(ch, 'Sending settings to the transmitter');
+        if (!d.state.fast[ch - 1].powered) throw refused(`slot ${op.moduleOf(ch)} is powered off; power it on to send settings`);
+        const ok = await d.sendToTransmitter(ch);
+        emit(X('irSync'), { channels: { [ch]: READY } });
+        emit(X('irSyncResult'), { channels: { [ch]: `${action}: ${ok ? 'done' : 'failed'} ${clockTime()}` } });
+        if (!ok) throw new HttpError(409, 'ir_failed', `${action} on channel ${ch} failed: hold the transmitter's IR port close to the module's and try again`);
+        return undefined;
+      }
+      case 'userGroupU':
+      case 'userGroupV': {
+        const ch = v.channel();
+        const rx = await d.fitted(ch);
+        const ug = await d.setUserGroup(ch, command.propertyId.slice(-1), parseGroupList(v.text(), rx.block));
+        reportUg(emit, ug, d.state.rx);
+        reportGroups(emit, d.state.rx, d.state.fast, ug);
+        return undefined;
+      }
+      case 'modulePanelLock': {
+        const ch = v.channel();
+        return report(await d.setModule(ch, 'panelLock', v.bool() ? 1 : 0));
+      }
+      case 'backlight': {
+        const ch = v.channel();
+        return report(await d.setModule(ch, 'backlight', v.option(op.BACKLIGHT)));
       }
       default:
         throw v.unknown();
